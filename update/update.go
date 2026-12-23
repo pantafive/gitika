@@ -145,18 +145,7 @@ func (u *Updater) removeLeftovers() {
 func holds(staging, app string) bool {
 	entries, _ := os.ReadDir(staging)
 	return slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
-		if entry.Name() != ".artifact" {
-			return entry.Name() == app || assetRe.MatchString(entry.Name())
-		}
-		// An unfinished archive tells by its first entry, whose name follows 30 bytes of header.
-		file, err := os.Open(filepath.Join(staging, entry.Name())) //nolint:gosec // only its first bytes are compared
-		if err != nil {
-			return false
-		}
-		defer func() { _ = file.Close() }()
-		name := make([]byte, len(app)+1)
-		_, err = file.ReadAt(name, 30)
-		return err == nil && string(name) == app+"/"
+		return entry.Name() == app || assetRe.MatchString(entry.Name())
 	})
 }
 
