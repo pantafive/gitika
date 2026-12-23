@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint and test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: "2026.11.5"
+
+      - name: go mod tidy
+        run: mise exec -- go mod tidy -diff
+
+      - name: golangci-lint
+        run: mise exec -- golangci-lint run
+
+      - name: Go tests
+        run: mise exec -- go test -race ./...
+
+      - name: Generate bindings
+        run: mise exec -- wails3 generate bindings -clean=true -ts -i
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: mise exec -- npm ci
+
+      - name: Biome
+        working-directory: frontend
+        run: mise exec -- npm run lint
+
+      - name: svelte-check
+        working-directory: frontend
+        run: mise exec -- npm run check
+
+      - name: Frontend tests
+        working-directory: frontend
+        run: mise exec -- npm test

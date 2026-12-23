@@ -1,0 +1,57 @@
+package settings
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/pantafive/gitika/forge"
+
+	"github.com/zalando/go-keyring"
+
+	"github.com/pantafive/gitika/signin"
+)
+
+var ErrTokenMissing = errors.New("token missing from the keychain")
+
+type Keychain struct {
+	service string
+}
+
+func NewKeychain(service string) *Keychain {
+	return &Keychain{service: service}
+}
+
+func (k *Keychain) Credential(id forge.AccountID) (signin.Credential, error) {
+	stored, err := keyring.Get(k.service, string(id))
+	if errors.Is(err, keyring.ErrNotFound) {
+		return signin.Credential{}, ErrTokenMissing
+	}
+	if err != nil {
+		return signin.Credential{}, fmt.Errorf("read token from keychain: %w", err)
+	}
+	var credential signin.Credential
+	if err := json.Unmarshal([]byte(stored), &credential); err != nil {
+		return signin.Credential{}, fmt.Errorf("decode credential from keychain: %w", err)
+	}
+	return credential, nil
+}
+
+func (k *Keychain) SetCredential(id forge.AccountID, credential signin.Credential) error {
+	encoded, err := json.Marshal(credential) //nolint:gosec // the keychain is the one place this secret is meant to be written
+	if err != nil {
+		return fmt.Errorf("encode credential: %w", err)
+	}
+	if err := keyring.Set(k.service, string(id), string(encoded)); err != nil {
+		return fmt.Errorf("store token in keychain: %w", err)
+	}
+	return nil
+}
+
+func (k *Keychain) DeleteCredential(id forge.AccountID) error {
+	err := keyring.Delete(k.service, string(id))
+	if err == nil || errors.Is(err, keyring.ErrNotFound) {
+		return nil
+	}
+	return fmt.Errorf("delete token from keychain: %w", err)
+}

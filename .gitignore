@@ -1,0 +1,18 @@
+.task
+bin
+frontend/dist/*
+!frontend/dist/.gitkeep
+frontend/node_modules
+frontend/.generated/
+build/linux/appimage/build
+build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
+.DS_Store
+frontend/bindings
+/screenshots
+__pycache__/
+# Drawn by `wails3 task common:generate:icons` from bell/ and build/appicon.icon.
+build/appicon.png
+build/darwin/Assets.car
+build/darwin/dmg-background.png
+build/darwin/icons.icns
+build/windows/icon.ico

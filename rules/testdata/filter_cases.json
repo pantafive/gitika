@@ -1,0 +1,1618 @@
+{
+  "about": "Filter cases shared by rules/filter_test.go and frontend/tests/filter.test.ts. Each account carries the login@host address rules name it by; each case's notification overrides the top-level one key by key. Patterns follow Go regexp semantics.",
+  "accounts": [
+    {
+      "id": "github:api.github.com:jane-doe",
+      "forge": "github",
+      "baseUrl": "https://api.github.com",
+      "login": "jane-doe",
+      "address": "jane-doe@github.com"
+    },
+    {
+      "id": "github:git.example.com:8443:jane-doe",
+      "forge": "github",
+      "baseUrl": "https://git.example.com:8443/api/v3",
+      "login": "jane-doe",
+      "address": "jane-doe@git.example.com:8443"
+    },
+    {
+      "id": "gitlab:gitlab.com:jane-doe",
+      "forge": "gitlab",
+      "baseUrl": "https://gitlab.com/api/v4",
+      "login": "jane-doe",
+      "address": "jane-doe@gitlab.com"
+    }
+  ],
+  "notification": {
+    "id": "n1",
+    "account": "github:api.github.com:jane-doe",
+    "repository": "octo-org/rocket",
+    "number": 12,
+    "title": "Bump lodash from 4.17.20 to 4.17.21",
+    "subject": "pull_request",
+    "reason": "review_requested",
+    "rawReason": "review_requested",
+    "event": "opened",
+    "actor": {
+      "login": "dependabot[bot]",
+      "isBot": true
+    },
+    "url": "https://github.com/octo-org/rocket/pull/12",
+    "updatedAt": "2026-10-15T12:00:00Z"
+  },
+  "cases": [
+    {
+      "name": "no rules shows with a banner",
+      "rules": [],
+      "notification": {},
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "empty when is a catch-all",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {},
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "account matches by login@host",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "account": [
+              "jane-doe@github.com"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "account matches ignoring case",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "account": [
+              "Jane-Doe@GitHub.com"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "enterprise account with a port matches",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "account": [
+              "jane-doe@git.example.com:8443"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "account": "github:git.example.com:8443:jane-doe"
+      },
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "other account does not match",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "account": [
+              "jane-doe@gitlab.com"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "account that is not signed in matches nothing",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "account": [
+              "sam-sample@github.com"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "repository glob is case-insensitive",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "repository": [
+              "Octo-Org/*"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "repository star spans nested groups",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "repository": [
+              "octo-group/*"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "repository": "octo-group/sub/rocket"
+      },
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "repository glob is anchored",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "repository": [
+              "octo-org/rock"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "repository question mark matches one character",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "repository": [
+              "octo-org/r?cket"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "repository dot is literal",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "repository": [
+              "octo.org/rocket"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "any repository in the list matches",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "repository": [
+              "octo-org/moon",
+              "octo-org/rocket"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "subject matches",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "subject": [
+              "ci",
+              "pull_request"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "other subject does not match",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "subject": [
+              "issue"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "reason matches",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "reason": [
+              "review_requested"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "other reason does not match",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "reason": [
+              "mention"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "event matches",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "event": [
+              "opened",
+              "merged"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "other event does not match",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "event": [
+              "commented"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "event condition never matches a notification without an event",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "event": [
+              "other"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "event": ""
+      },
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "actor glob matches login case-insensitively",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "actor": [
+              "Dependabot*"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "actor glob treats brackets literally",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "actor": [
+              "dependabot[bot]"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "actor star never matches an unknown actor",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "actor": [
+              "*"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "actor": {
+          "login": "",
+          "isBot": false
+        }
+      },
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "bot true matches a bot",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "bot": true
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "bot true skips a human",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "bot": true
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "actor": {
+          "login": "jane-doe",
+          "isBot": false
+        }
+      },
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "bot true skips an unknown actor",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "bot": true
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "actor": {
+          "login": "",
+          "isBot": false
+        }
+      },
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "bot false skips a bot",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "bot": false
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "bot false matches an unknown actor",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "bot": false
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "actor": {
+          "login": "",
+          "isBot": false
+        }
+      },
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "title regex is unanchored and case-insensitive",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "title": "bump [a-z]+ from"
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "title regex that does not match",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "title": "^fix"
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "comment regex is unanchored and case-insensitive",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "comment": "preview [a-z]+ available"
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "body": "Full-stack Preview build available: https://preview.example.com"
+      },
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "comment regex that does not match",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "comment": "^full-stack preview"
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "body": "Looks good once the gauge tests pass."
+      },
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "notification without a body never matches a comment condition",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "comment": ".*"
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "all conditions must hold",
+      "rules": [
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "repository": [
+              "octo-org/*"
+            ],
+            "bot": true,
+            "reason": [
+              "mention"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "comment and actor together mute only one kind of bot comment",
+      "rules": [
+        {
+          "name": "Previews",
+          "enabled": true,
+          "when": {
+            "actor": [
+              "github-actions[bot]"
+            ],
+            "comment": "^full-stack preview available"
+          },
+          "then": {
+            "people": {
+              "outcome": "show_quietly",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "actor": {
+          "login": "github-actions[bot]",
+          "isBot": true
+        },
+        "body": "Full-stack preview available: https://preview.example.com"
+      },
+      "want": {
+        "rule": "Previews",
+        "inbox": "show",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "another comment from the same bot is left alone",
+      "rules": [
+        {
+          "name": "Previews",
+          "enabled": true,
+          "when": {
+            "actor": [
+              "github-actions[bot]"
+            ],
+            "comment": "^full-stack preview available"
+          },
+          "then": {
+            "people": {
+              "outcome": "show_quietly",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "actor": {
+          "login": "github-actions[bot]",
+          "isBot": true
+        },
+        "body": "Benchmark regression: launch checks 12% slower"
+      },
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "first matching rule wins so an earlier show rule keeps a later hide away",
+      "rules": [
+        {
+          "name": "Keep reviews",
+          "enabled": true,
+          "when": {
+            "reason": [
+              "review_requested"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "show",
+              "mark_read": false
+            },
+            "agents": "default"
+          }
+        },
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {
+            "bot": true
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "Keep reviews",
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "non-matching rule falls through to the next",
+      "rules": [
+        {
+          "name": "Mute CI",
+          "enabled": true,
+          "when": {
+            "subject": [
+              "ci"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "show_quietly",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        },
+        {
+          "name": "r1",
+          "enabled": true,
+          "when": {},
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "r1",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "disabled rule never matches",
+      "rules": [
+        {
+          "name": "Off",
+          "enabled": false,
+          "when": {},
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "reactions are independent",
+      "rules": [
+        {
+          "name": "Read quietly",
+          "enabled": true,
+          "when": {},
+          "then": {
+            "people": {
+              "outcome": "show_quietly",
+              "mark_read": true
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "Read quietly",
+        "inbox": "show",
+        "banner": false,
+        "mark_read": true
+      }
+    },
+    {
+      "name": "subject author matches independently of commenter",
+      "rules": [
+        {
+          "name": "author rule",
+          "enabled": true,
+          "when": {
+            "author": [
+              "JANE-*"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "show",
+              "mark_read": false
+            },
+            "agents": "default"
+          }
+        }
+      ],
+      "notification": {
+        "author": {
+          "login": "jane-doe",
+          "isBot": false
+        },
+        "actor": {
+          "login": "review-bot",
+          "isBot": false
+        }
+      },
+      "want": {
+        "rule": "author rule",
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "subject author does not match event actor",
+      "rules": [
+        {
+          "name": "author rule",
+          "enabled": true,
+          "when": {
+            "author": [
+              "review-bot"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "show",
+              "mark_read": false
+            },
+            "agents": "default"
+          }
+        }
+      ],
+      "notification": {
+        "author": {
+          "login": "jane-doe",
+          "isBot": false
+        },
+        "actor": {
+          "login": "review-bot",
+          "isBot": false
+        }
+      },
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "unknown subject author does not match wildcard",
+      "rules": [
+        {
+          "name": "author rule",
+          "enabled": true,
+          "when": {
+            "author": [
+              "*"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "show",
+              "mark_read": false
+            },
+            "agents": "default"
+          }
+        }
+      ],
+      "notification": {
+        "author": {
+          "login": "",
+          "isBot": false
+        },
+        "actor": {
+          "login": "jane-doe",
+          "isBot": false
+        }
+      },
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "an agents-only rule does not hide the human inbox",
+      "rules": [
+        {
+          "name": "agent noise",
+          "enabled": true,
+          "when": {},
+          "then": {
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "an agents-only first rule does not shadow a people rule",
+      "rules": [
+        {
+          "name": "agent noise",
+          "enabled": true,
+          "when": {},
+          "then": {
+            "agents": "skip"
+          }
+        },
+        {
+          "name": "human priority",
+          "enabled": true,
+          "when": {},
+          "then": {
+            "people": {
+              "outcome": "show",
+              "mark_read": false
+            }
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "human priority",
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "an explicit shared rule hides the human inbox",
+      "rules": [
+        {
+          "name": "shared noise",
+          "enabled": true,
+          "when": {},
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {},
+      "want": {
+        "rule": "shared noise",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "unknown title does not match a wildcard expression",
+      "rules": [
+        {
+          "name": "named runs",
+          "enabled": true,
+          "when": {
+            "title": ".*"
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "title": ""
+      },
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "exact kind matches new commits",
+      "rules": [
+        {
+          "name": "commit and reference noise",
+          "enabled": true,
+          "when": {
+            "kind": [
+              "commits",
+              "referenced"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "kind": "commits"
+      },
+      "want": {
+        "rule": "commit and reference noise",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "exact kind matches new references",
+      "rules": [
+        {
+          "name": "commit and reference noise",
+          "enabled": true,
+          "when": {
+            "kind": [
+              "commits",
+              "referenced"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "kind": "referenced"
+      },
+      "want": {
+        "rule": "commit and reference noise",
+        "inbox": "hide",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "unknown inbox kind does not match an exact kind rule",
+      "rules": [
+        {
+          "name": "commit and reference noise",
+          "enabled": true,
+          "when": {
+            "kind": [
+              "commits",
+              "referenced"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "kind": ""
+      },
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "a failed check is not commit or reference noise",
+      "rules": [
+        {
+          "name": "commit and reference noise",
+          "enabled": true,
+          "when": {
+            "kind": [
+              "commits",
+              "referenced"
+            ]
+          },
+          "then": {
+            "people": {
+              "outcome": "hide",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "kind": "check_failed"
+      },
+      "want": {
+        "inbox": "show",
+        "banner": true,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "Go inline flags are valid title patterns",
+      "rules": [
+        {
+          "name": "inline flags",
+          "enabled": true,
+          "when": {
+            "title": "(?i)^fix$"
+          },
+          "then": {
+            "people": {
+              "outcome": "show_quietly",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "title": "FIX"
+      },
+      "want": {
+        "rule": "inline flags",
+        "inbox": "show",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "Go named groups are valid comment patterns",
+      "rules": [
+        {
+          "name": "named group",
+          "enabled": true,
+          "when": {
+            "comment": "(?P<kind>fix)"
+          },
+          "then": {
+            "people": {
+              "outcome": "show_quietly",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "body": "Please fix the launch sequencer."
+      },
+      "want": {
+        "rule": "named group",
+        "inbox": "show",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "Go title matching uses Unicode simple case folding",
+      "rules": [
+        {
+          "name": "Unicode fold",
+          "enabled": true,
+          "when": {
+            "title": "^k$"
+          },
+          "then": {
+            "people": {
+              "outcome": "show_quietly",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "title": "K"
+      },
+      "want": {
+        "rule": "Unicode fold",
+        "inbox": "show",
+        "banner": false,
+        "mark_read": false
+      }
+    },
+    {
+      "name": "Go title wildcard matches a complete Unicode rune",
+      "rules": [
+        {
+          "name": "Unicode rune",
+          "enabled": true,
+          "when": {
+            "title": "^.$"
+          },
+          "then": {
+            "people": {
+              "outcome": "show_quietly",
+              "mark_read": false
+            },
+            "agents": "skip"
+          }
+        }
+      ],
+      "notification": {
+        "title": "🚀"
+      },
+      "want": {
+        "rule": "Unicode rune",
+        "inbox": "show",
+        "banner": false,
+        "mark_read": false
+      }
+    }
+  ]
+}

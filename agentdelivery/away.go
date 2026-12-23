@@ -1,0 +1,172 @@
+package agentdelivery
+
+import (
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/pantafive/gitika/watch"
+)
+
+// Orca ends the process of an idle chat and starts it again only for a message, so nothing reaches the chat's
+// session by itself. For a session with a standing subscription the hub leaves a connection of its own in place of
+// the last one: it keeps reading, its events wait for the session's return, and the chat is asked to start for them.
+
+const (
+	// wakeDelay is left to a session to reconnect by itself after the app restarted, as its MCP server redials up to
+	// half a minute apart, and to Orca after a chat could not be asked to start.
+	wakeDelay = time.Minute
+	// wakeAgain keeps a chat that comes and goes without taking its events from being started in a loop.
+	wakeAgain = 30 * time.Minute
+)
+
+// ErrChatClosed means the session's chat is closed, so nothing starts it again.
+var ErrChatClosed = errors.New("the session's chat is closed")
+
+// Wake is a stopped chat to start for the events that wait for its session.
+type Wake struct {
+	Chat    string
+	standIn *Connection
+}
+
+// KeepOnly limits what waits for a stopped chat to what the app would deliver to its session, so nothing else starts
+// the chat.
+func (h *Hub) KeepOnly(wanted func(client, session string, e watch.Event) bool) {
+	h.mu.Lock()
+	h.wanted = wanted
+	h.mu.Unlock()
+}
+
+// SetChat names the Orca chat the session runs in. An adapter that knows none leaves the one known before.
+func (s *Connection) SetChat(chat string) {
+	h := s.hub
+	h.mu.Lock()
+	if chat == "" || chat == s.chat {
+		h.mu.Unlock()
+		return
+	}
+	s.chat = chat
+	h.mu.Unlock()
+	h.changed()
+}
+
+// hasStandingSubscription tells a session that waits for whatever comes from one that watches single threads, whose
+// work ends with them.
+func (s *Connection) hasStandingSubscription() bool {
+	return len(s.repositories) > 0 || len(s.addressed) > 0 ||
+		slices.ContainsFunc(s.authors, func(a *authorState) bool { return a.Status != "cancelled" })
+}
+
+func (s *Connection) isWakeable() bool {
+	return s.chat != "" && !s.paused && s.hasStandingSubscription()
+}
+
+// standInLocked leaves the hub's own connection in place of the session's last one.
+func (s *Connection) standInLocked() {
+	h := s.hub
+	if earliest := h.now().Add(wakeDelay); s.wakeAfter.Before(earliest) {
+		s.wakeAfter = earliest
+	}
+	standIn := &Connection{hub: h, client: s.client, session: s.session, subscriptionState: s.subscriptionState, isStandIn: true}
+	standIn.deliver = func(e watch.Event) {
+		h.mu.Lock()
+		wanted := h.wanted
+		h.mu.Unlock()
+		if wanted == nil || wanted(standIn.client, standIn.session, e) {
+			standIn.Keep(e)
+		}
+	}
+	h.subs = append(h.subs, standIn)
+}
+
+// Keep holds events for the session's next connection: what its closed mailbox had left, or what was found while it
+// was away. A session that is back by now gets them at once; a paused one has no use for them.
+func (s *Connection) Keep(events ...watch.Event) {
+	h := s.hub
+	h.mu.Lock()
+	if len(events) == 0 || s.paused {
+		h.mu.Unlock()
+		return
+	}
+	s.waiting = append(s.waiting, events...)
+	if i := slices.IndexFunc(h.subs, func(other *Connection) bool {
+		return other.subscriptionState == s.subscriptionState && !other.isStandIn
+	}); i >= 0 {
+		back := h.subs[i]
+		h.mu.Unlock()
+		back.DeliverWaiting()
+		return
+	}
+	if dormant := h.dormant[sessionKey{s.client, s.session}]; dormant != nil {
+		dormant.record.Waiting = slices.Clone(s.waiting)
+	}
+	h.mu.Unlock()
+	h.changed()
+}
+
+// DeliverWaiting gives the connection what was kept for its session.
+func (s *Connection) DeliverWaiting() {
+	h := s.hub
+	h.mu.Lock()
+	events := s.waiting
+	s.waiting = nil
+	h.mu.Unlock()
+	if len(events) == 0 {
+		return
+	}
+	for _, e := range events {
+		s.deliver(e)
+	}
+	h.changed()
+}
+
+func (s *Connection) awaitsWake() bool {
+	return s.isStandIn && s.isWakeable() && len(s.waiting) > 0 && !s.wakeAsked
+}
+
+// AwaitsWake reports whether BeginWakes has a chat to start, now or once its wait is over.
+func (h *Hub) AwaitsWake() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.ContainsFunc(h.subs, (*Connection).awaitsWake)
+}
+
+// BeginWakes hands out the chats to start now. A chat is not handed out again until its session was back, unless
+// FinishWake reports that it could not be asked.
+func (h *Hub) BeginWakes() []Wake {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.now()
+	var wakes []Wake
+	for _, s := range h.subs {
+		if s.awaitsWake() && !now.Before(s.wakeAfter) {
+			s.wakeAsked, s.wakeAfter = true, now.Add(wakeAgain)
+			wakes = append(wakes, Wake{Chat: s.chat, standIn: s})
+		}
+	}
+	return wakes
+}
+
+// FinishWake records whether the chat could be asked to start. The session of a closed chat stops reading and waits
+// for someone to resume it.
+func (h *Hub) FinishWake(wake Wake, err error) {
+	s := wake.standIn
+	h.mu.Lock()
+	if s.closed {
+		h.mu.Unlock()
+		return
+	}
+	s.deliveryError = ""
+	if errors.Is(err, ErrChatClosed) {
+		s.chat = ""
+		h.mu.Unlock()
+		s.Close()
+		return
+	}
+	if err != nil {
+		s.deliveryError = err.Error()
+		s.wakeAsked, s.wakeAfter = false, h.now().Add(wakeDelay)
+	}
+	h.mu.Unlock()
+	h.changed()
+}

@@ -1,0 +1,221 @@
+package gitlab
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/pantafive/gitika/forge"
+
+	"github.com/pantafive/gitika/conversation"
+	"github.com/pantafive/gitika/inbox"
+	"github.com/pantafive/gitika/redirect"
+	"github.com/pantafive/gitika/signin"
+)
+
+const (
+	todosPerPage  = 100
+	maxTodoPages  = 10
+	errorBodySize = 512
+)
+
+const errNotApprover = "GitLab refused the approval: you are not an eligible approver of this merge request"
+
+type Client struct {
+	account forge.Account
+	token   string
+	// GitLab takes an OAuth access token, which browser sign-in gets, only as a bearer token, and a personal
+	// access token in PRIVATE-TOKEN.
+	isOAuth bool
+	http    *http.Client
+}
+
+func New(account forge.Account, credential signin.Credential, httpClient *http.Client) *Client {
+	return &Client{
+		account: account,
+		token:   credential.AccessToken,
+		isOAuth: credential.Source == signin.SourceBrowser,
+		http:    redirect.ConfinedToOrigin(httpClient),
+	}
+}
+
+func (c *Client) Viewer(ctx context.Context) (string, error) {
+	var user struct {
+		Username string `json:"username"`
+	}
+	if _, err := c.getJSON(ctx, "/user", nil, &user); err != nil {
+		return "", err
+	}
+	return user.Username, nil
+}
+
+// Notifications lists the pending to-dos created since the checkpoint. GitLab has no date filter for to-dos and lists
+// them newest first, so paging stops at the first one stored already or older than the checkpoint; the page cap
+// only cuts short a first refresh with more than a week's backlog, whose oldest to-dos are left out.
+func (c *Client) Notifications(ctx context.Context, checkpoint inbox.Checkpoint) ([]inbox.Notification, error) {
+	query := url.Values{
+		"state":    {todoPending},
+		"per_page": {strconv.Itoa(todosPerPage)},
+		"page":     {"1"},
+	}
+	var notifications []inbox.Notification
+	for range maxTodoPages {
+		var page []todo
+		header, err := c.getJSON(ctx, "/todos", query, &page)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range page {
+			notification := t.notification(c.account.ID)
+			if checkpoint.Has(notification) || notification.UpdatedAt.Before(checkpoint.Since) {
+				return notifications, nil
+			}
+			notifications = append(notifications, notification)
+		}
+		next := header.Get("X-Next-Page")
+		if next == "" {
+			return notifications, nil
+		}
+		query.Set("page", next)
+	}
+	return notifications, nil
+}
+
+// A to-do names no CI run, so there is no branch to ask about.
+func (c *Client) Branches(context.Context, []inbox.BranchRef) ([]inbox.Branch, error) {
+	return nil, fmt.Errorf("gitlab: reading branches: %w", forge.ErrUnsupported)
+}
+
+func (c *Client) MarkRead(context.Context, string) error {
+	return fmt.Errorf("gitlab: marking a to-do read: %w", forge.ErrUnsupported)
+}
+
+// GitLab discussions can be resolved too, but reading them is not built yet.
+func (c *Client) Conversations(context.Context) ([]conversation.Conversation, error) {
+	return nil, fmt.Errorf("gitlab conversations: %w", forge.ErrUnsupported)
+}
+
+func (c *Client) ResolveThread(context.Context, string) error {
+	return fmt.Errorf("gitlab: resolving a thread: %w", forge.ErrUnsupported)
+}
+
+// GitLab answers 401 both to a rejected token and to a user who may not approve; asking who the token belongs to
+// tells them apart.
+func (c *Client) Approve(ctx context.Context, pullRequest forge.PullRequest) error {
+	path := fmt.Sprintf("/projects/%s/merge_requests/%d/approve", url.PathEscape(pullRequest.Repository), pullRequest.Number)
+	err := c.do(ctx, http.MethodPost, path, func(*http.Response) error { return nil })
+	if errors.Is(err, forge.ErrUnauthorized) && c.isTokenAccepted(ctx) {
+		return fmt.Errorf("gitlab: approving %s: %w", pullRequest, &forge.RefusalError{Message: errNotApprover})
+	}
+	if err != nil {
+		return fmt.Errorf("gitlab: approving %s: %w", pullRequest, err)
+	}
+	return nil
+}
+
+// The to-do API filters by one state at a time, so history is the done to-dos; pending ones are the inbox itself.
+// The cursor is GitLab's own next page number.
+func (c *Client) History(ctx context.Context, cursor string) (inbox.HistoryPage, error) {
+	page := cmp.Or(cursor, "1")
+	if number, err := strconv.Atoi(page); err != nil || number < 1 {
+		return inbox.HistoryPage{}, fmt.Errorf("gitlab history: invalid cursor %q", cursor)
+	}
+	query := url.Values{
+		"state":    {todoDone},
+		"per_page": {strconv.Itoa(inbox.HistoryPageSize)},
+		"page":     {page},
+	}
+	var todos []todo
+	header, err := c.getJSON(ctx, "/todos", query, &todos)
+	if err != nil {
+		return inbox.HistoryPage{}, err
+	}
+	notifications := make([]inbox.Notification, 0, len(todos))
+	for _, t := range todos {
+		notifications = append(notifications, t.notification(c.account.ID))
+	}
+	return inbox.HistoryPage{Notifications: notifications, Next: header.Get("X-Next-Page")}, nil
+}
+
+func (c *Client) MarkDone(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodPost, "/todos/"+url.PathEscape(id)+"/mark_as_done", func(*http.Response) error {
+		return nil
+	})
+}
+
+func (c *Client) isTokenAccepted(ctx context.Context) bool {
+	_, err := c.Viewer(ctx)
+	return err == nil
+}
+
+func (c *Client) getJSON(ctx context.Context, path string, query url.Values, into any) (http.Header, error) {
+	var header http.Header
+	if len(query) > 0 {
+		path += "?" + query.Encode()
+	}
+	err := c.do(ctx, http.MethodGet, path, func(resp *http.Response) error {
+		header = resp.Header
+		if err := json.NewDecoder(resp.Body).Decode(into); err != nil {
+			return fmt.Errorf("gitlab: decoding %s: %w", path, err)
+		}
+		return nil
+	})
+	return header, err
+}
+
+func (c *Client) do(ctx context.Context, method, path string, read func(*http.Response) error) (err error) {
+	endpoint := strings.TrimRight(c.account.BaseURL, "/") + path
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, http.NoBody)
+	if err != nil {
+		return fmt.Errorf("gitlab: building %s %s: %w", method, path, err)
+	}
+	return c.doRequest(req, read)
+}
+
+func (c *Client) doRequest(req *http.Request, read func(*http.Response) error) (err error) {
+	if c.isOAuth {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	} else {
+		req.Header.Set("PRIVATE-TOKEN", c.token)
+	}
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("gitlab: %s %s: %w", req.Method, req.URL.Path, err)
+	}
+	defer func() {
+		err = errors.Join(err, resp.Body.Close())
+	}()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return fmt.Errorf("gitlab: %s %s: %w", req.Method, req.URL.Path, forge.ErrUnauthorized)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("gitlab: %s %s: %w", req.Method, req.URL.Path, statusError(resp))
+	}
+	return read(resp)
+}
+
+func statusError(resp *http.Response) error {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, errorBodySize))
+	if err != nil {
+		return fmt.Errorf("status %s: reading body: %w", resp.Status, err)
+	}
+	said := strings.TrimSpace(string(body))
+	if strings.Contains(said, "insufficient_scope") || strings.Contains(said, "insufficient_granular_scope") {
+		return fmt.Errorf("status %s: %s: %w", resp.Status, said, forge.ErrMissingScope)
+	}
+	return fmt.Errorf("status %s: %s", resp.Status, said)
+}
+
+// To-dos have no read state: the only transition is done.
+func (c *Client) Capabilities() forge.Capabilities {
+	return forge.Capabilities{HasReadState: false, HasHistory: true}
+}

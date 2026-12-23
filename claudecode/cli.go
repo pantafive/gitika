@@ -1,0 +1,150 @@
+package claudecode
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/pantafive/gitika/redact"
+)
+
+type CommandRunner func(ctx context.Context, name string, args ...string) ([]byte, error)
+
+// CLI drives the claude command. A GUI app starts with a minimal PATH, so claude is looked for where
+// its installers put it, then on PATH, and then through the user's login shell.
+type CLI struct {
+	candidates   []string
+	isExecutable func(path string) bool
+	lookPath     func(file string) (string, error)
+	shell        string
+	run          CommandRunner
+}
+
+// Windows reports no execute bits and has no login shell to ask; there npm installs claude as claude.cmd.
+func NewCLI(goos, home string, getenv func(string) string, run CommandRunner) *CLI {
+	if goos == "windows" {
+		candidates := []string{filepath.Join(home, ".local", "bin", "claude.exe")}
+		if appData := getenv("APPDATA"); appData != "" {
+			candidates = append(candidates, filepath.Join(appData, "npm", "claude.cmd"))
+		}
+		return &CLI{candidates: candidates, isExecutable: isRegularFile, lookPath: exec.LookPath, run: run}
+	}
+	return &CLI{
+		candidates: []string{
+			filepath.Join(home, ".local", "bin", "claude"),
+			filepath.Join(home, ".claude", "local", "claude"),
+			"/opt/homebrew/bin/claude",
+			"/usr/local/bin/claude",
+		},
+		isExecutable: isExecutableFile,
+		lookPath:     exec.LookPath,
+		shell:        cmp.Or(getenv("SHELL"), defaultShell),
+		run:          run,
+	}
+}
+
+func (c *CLI) Registration(ctx context.Context) (Registration, error) {
+	output, err := c.metadata(ctx, "mcp", "get", mcpServerName)
+	if err != nil && strings.Contains(string(output), mcpNotRegistered) {
+		return Registration{}, nil
+	}
+	if err != nil {
+		return Registration{}, fmt.Errorf("claude mcp get: %w", err)
+	}
+	return parseRegistration(string(output)), nil
+}
+
+func (c *CLI) Register(ctx context.Context, executable string) error {
+	if _, err := c.metadata(ctx, "mcp", "add", "--scope", "user", mcpServerName, "--", executable, mcpSubcommand); err != nil {
+		return fmt.Errorf("claude mcp add: %w", err)
+	}
+	return nil
+}
+
+func (c *CLI) Unregister(ctx context.Context, scope string) error {
+	if _, err := c.metadata(ctx, "mcp", "remove", mcpServerName, "--scope", scope); err != nil {
+		return fmt.Errorf("claude mcp remove: %w", err)
+	}
+	return nil
+}
+
+func (c *CLI) metadata(ctx context.Context, args ...string) ([]byte, error) {
+	claude, err := c.locate(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.run(ctx, claude, append([]string{"--bare"}, args...)...)
+}
+
+func (c *CLI) locate(ctx context.Context) (string, error) {
+	for _, candidate := range c.candidates {
+		if c.isExecutable(candidate) {
+			return candidate, nil
+		}
+	}
+	if c.lookPath != nil {
+		if path, err := c.lookPath("claude"); err == nil && filepath.IsAbs(path) {
+			return path, nil
+		}
+	}
+	if c.shell == "" {
+		return "", ErrNotFound
+	}
+	output, err := c.run(ctx, c.shell, "-lc", "command -v claude")
+	path := strings.TrimSpace(string(output))
+	if err != nil || !filepath.IsAbs(path) {
+		return "", ErrNotFound
+	}
+	return path, nil
+}
+
+func isExecutableFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
+}
+
+func isRegularFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func parseRegistration(output string) Registration {
+	var registration Registration
+	for line := range strings.Lines(output) {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), ": ")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "Command":
+			registration.Command = value
+		case "Args":
+			registration.Args = value
+		case "Scope":
+			// "User config (available in all your projects)" names the scope by its first word.
+			scope, _, _ := strings.Cut(value, " ")
+			registration.Scope = strings.ToLower(scope)
+		}
+	}
+	return registration
+}
+
+// The claude script may be a Node program that finds node through PATH, so the usual tool directories are added
+// to the minimal PATH a GUI app starts with.
+func ExecRunner(directory string, extraPath ...string) CommandRunner {
+	return func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		path := strings.Join(append([]string{filepath.Dir(name)}, append(extraPath, os.Getenv("PATH"))...), string(os.PathListSeparator))
+		cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // name is the located claude binary or the login shell, args are fixed by this package
+		cmd.Dir = directory
+		cmd.Env = append(os.Environ(), "PATH="+path)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			return output, fmt.Errorf("%s: %w: %s", filepath.Base(name), err, redact.Secrets(strings.TrimSpace(string(output))))
+		}
+		return output, nil
+	}
+}

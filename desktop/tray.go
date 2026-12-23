@@ -1,0 +1,128 @@
+package desktop
+
+import (
+	"runtime"
+	"strconv"
+	"sync"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"github.com/pantafive/gitika/i18n"
+)
+
+const (
+	popoverWidth  = 460
+	popoverHeight = 620
+	popoverOffset = 4
+)
+
+type TrayIcons struct {
+	LightTheme []byte
+	DarkTheme  []byte
+}
+
+type Tray struct {
+	systemTray *application.SystemTray
+	popover    *application.WebviewWindow
+	service    *Service
+	// Wails calls event listeners on goroutines of their own, so renders can overlap.
+	mu sync.Mutex
+	// The menu's labels and the language they were written in; render rewrites them when the language changes.
+	language              i18n.Language
+	refresh, update, quit *application.MenuItem
+}
+
+func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
+	popover := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:             "popover",
+		Width:            popoverWidth,
+		Height:           popoverHeight,
+		Frameless:        true,
+		Hidden:           true,
+		DisableResize:    true,
+		AlwaysOnTop:      true,
+		HideOnFocusLost:  true,
+		HideOnEscape:     true,
+		URL:              "/",
+		BackgroundType:   application.BackgroundTypeTranslucent,
+		BackgroundColour: application.NewRGBA(0, 0, 0, 0),
+		Mac: application.MacWindow{
+			Backdrop:           application.MacBackdropTranslucent,
+			CollectionBehavior: application.MacWindowCollectionBehaviorCanJoinAllSpaces | application.MacWindowCollectionBehaviorFullScreenAuxiliary,
+		},
+		Windows: application.WindowsWindow{HiddenOnTaskbar: true, BackdropType: application.Acrylic},
+	})
+	// Notifications switched back on in System Settings should clear the warning the next time the popover opens.
+	popover.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
+		if runtime.GOOS == "darwin" {
+			// Wails positions attached windows at popup-menu level, above the screenshot selection overlay.
+			popover.SetAlwaysOnTop(true)
+		}
+		go service.recheckNotificationAccess()
+		go service.recheckLaunchAtLogin()
+	})
+	// Closing would destroy the webview; the popover lives as long as the app.
+	popover.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+		popover.Hide()
+		event.Cancel()
+	})
+
+	menu := app.NewMenu()
+	refresh := menu.Add("").OnClick(func(*application.Context) { service.Refresh() })
+	update := menu.Add("").OnClick(func(*application.Context) { service.InstallUpdate() })
+	menu.AddSeparator()
+	quit := menu.Add("").OnClick(func(*application.Context) { app.Quit() })
+
+	systemTray := app.SystemTray.New()
+	setTrayIcon(app, systemTray, icons)
+	systemTray.SetTooltip("Gitika")
+	systemTray.SetMenu(menu)
+	systemTray.AttachWindow(popover).WindowOffset(popoverOffset)
+
+	// macOS asks a running app to reopen when it is launched again or its banner is clicked, and Wails would then show
+	// every hidden window unfocused, where the popover never loses focus and so never hides; the tray opens it instead.
+	app.Event.RegisterApplicationEventHook(events.Mac.ApplicationShouldHandleReopen, func(event *application.ApplicationEvent) {
+		event.Cancel()
+		go systemTray.ShowWindow()
+	})
+
+	tray := &Tray{systemTray: systemTray, popover: popover, service: service, refresh: refresh, update: update, quit: quit}
+	tray.render()
+	app.Event.On(EventInboxChanged, func(*application.CustomEvent) { tray.render() })
+	return tray
+}
+
+func (t *Tray) Open() {
+	t.systemTray.ShowWindow()
+}
+
+func (t *Tray) IsOpen() bool { return t.popover.IsVisible() }
+
+func (t *Tray) render() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	state := t.service.State()
+	t.systemTray.SetLabel(trayLabel(state.NeedsYou))
+	update := "tray.update"
+	if state.Update.IsInstalling {
+		update = "tray.update.active"
+	} else if state.Update.Error != nil {
+		update = "tray.update.failed"
+	}
+	t.update.SetLabel(state.Language.T(update, state.Update.Version))
+	t.update.SetEnabled(!state.Update.IsInstalling)
+	t.update.SetHidden(state.Update.Version == "")
+	if state.Language != t.language {
+		t.language = state.Language
+		t.refresh.SetLabel(t.language.T("tray.refresh"))
+		t.quit.SetLabel(t.language.T("tray.quit"))
+	}
+}
+
+func trayLabel(needsYou int) string {
+	if needsYou == 0 {
+		return ""
+	}
+	return strconv.Itoa(needsYou)
+}

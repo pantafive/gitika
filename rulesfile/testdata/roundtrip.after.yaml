@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=./rules.schema.json
+# My filters. Keep the noisy bots quiet.
+version: 2
+
+rules:
+  # Old experiment, kept for reference.
+  - name: Mute CI
+    enabled: true  # too noisy without it, though
+    when:
+      subject: ci
+    then: {agents: skip}
+
+  # Dependency bumps pile up over the weekend.
+  - name: Hide dependency bumps
+    enabled: true
+    when:
+      # every bot that opens bump PRs
+      actor: [dependabot*, renovate*, snyk*]  # keep in sync with the org bots
+    # checked once a week by hand
+    then:
+      people:
+        outcome: hide
+        mark_read: true
+
+  # Previews are posted on every push; the link is in the PR anyway.
+  - name: Mute preview stands
+    enabled: true
+    when:
+      actor: github-actions*   # the bot that posts them
+      comment: ^Full-stack preview
+    then:
+      people: {outcome: show_quietly, mark_read: false}
+      agents: skip
+
+  # Never miss a review, whatever the rules below say.
+  - name: Reviews always show
+    enabled: true
+    when:
+      reason: review_requested  # only direct requests, not team ones
+    then: {people: {outcome: show, mark_read: false}, agents: default}
+
+  - name: Hide sandbox
+    enabled: true
+    when:
+      account: jane-doe@github.com
+      repository: octo-org/sandbox
+    then:
+      people:
+        outcome: hide
+        mark_read: false
+      agents: skip
+
+# Rules above, nothing below.

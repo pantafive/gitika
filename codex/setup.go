@@ -1,0 +1,258 @@
+package codex
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"path/filepath"
+	"strings"
+
+	"github.com/pantafive/gitika/agenthooks"
+)
+
+const (
+	// Codex waits for both hooks, and each answers at once or ends when Gitika is not running.
+	hookTimeoutSeconds = 5
+	hooksFileName      = "hooks.json"
+)
+
+var errHooksInvalid = errors.New("~/.codex/hooks.json is not valid JSON; fix it, then connect again")
+
+// hookEvents are the Codex hook events Gitika handles and the `gitika hook` kind for each: UserPromptSubmit marks
+// the session busy and hands over its Hidden events, and Stop marks it idle.
+var hookEvents = []struct {
+	name string
+	kind string
+}{
+	{name: "UserPromptSubmit", kind: agenthooks.KindCodexPrompt},
+	{name: "Stop", kind: agenthooks.KindCodexStop},
+}
+
+var hookEventNames = []string{"UserPromptSubmit", "Stop"}
+
+// Codex names its events in camelCase in hooks/list.
+var listedEventNames = map[string]string{"UserPromptSubmit": "userPromptSubmit", "Stop": "stop"}
+
+var hooksDocument = agenthooks.Document{Invalid: errHooksInvalid}
+
+type Status struct {
+	IsInstalled bool `json:"isInstalled"`
+	// IsConnected means the MCP server and both hooks run this very executable; NeedsHookReview tells whether Codex
+	// runs the hooks yet.
+	IsConnected bool `json:"isConnected"`
+	// IsHookInstalled means both Gitika hooks, UserPromptSubmit and Stop, run this executable.
+	IsHookInstalled bool `json:"isHookInstalled"`
+	// NeedsHookReview means Codex loads the hooks but will not run them until the user approves them in /hooks,
+	// or turns them back on there.
+	NeedsHookReview bool `json:"needsHookReview"`
+	// RegisteredCommand is what gitika runs when it is registered with another executable, such as an old build.
+	RegisteredCommand string `json:"registeredCommand,omitempty"`
+	Error             string `json:"error,omitempty"`
+}
+
+type Installer interface {
+	Registration(ctx context.Context) (Registration, error)
+	Register(ctx context.Context, executable string) error
+	Unregister(ctx context.Context) error
+	HookTrust(ctx context.Context) ([]HookState, error)
+}
+
+// Setup connects Gitika to Codex: the MCP server that relays watch requests, and the UserPromptSubmit and Stop
+// hooks that track turns. All must run this very executable.
+type Setup struct {
+	cli        Installer
+	hooks      agenthooks.File
+	executable string
+	goos       string
+	logger     *slog.Logger
+}
+
+type SetupOptions struct {
+	CLI Installer
+	// Home is Codex's configuration folder, CODEX_HOME or ~/.codex.
+	Home       string
+	Executable string
+	GOOS       string
+	Logger     *slog.Logger
+}
+
+func NewSetup(opts SetupOptions) *Setup {
+	return &Setup{
+		cli:        opts.CLI,
+		hooks:      agenthooks.File{Path: filepath.Join(opts.Home, hooksFileName), Name: "Codex hooks"},
+		executable: opts.Executable,
+		goos:       opts.GOOS,
+		logger:     opts.Logger,
+	}
+}
+
+func (s *Setup) owned() []agenthooks.Owned {
+	owned := make([]agenthooks.Owned, 0, len(hookEvents))
+	for _, event := range hookEvents {
+		hook := agenthooks.Hook{Type: "command", Command: agenthooks.Command(s.goos, s.executable, event.kind), Timeout: hookTimeoutSeconds}
+		owned = append(owned, agenthooks.Owned{Event: event.name, Hook: hook})
+	}
+	return owned
+}
+
+// Connect replaces a registration or hooks pointing at another executable. The hooks file is checked before
+// anything changes, so a file Codex cannot read stops the whole connect. A changed hook needs the user's approval
+// in Codex again.
+func (s *Setup) Connect(ctx context.Context) error {
+	if err := agenthooks.CheckLocation(s.executable); err != nil {
+		return err
+	}
+	if _, err := s.missingHooks(); err != nil {
+		return err
+	}
+	if err := s.register(ctx); err != nil {
+		return err
+	}
+	// Registering runs codex for seconds, so the file is read again: whatever was saved meanwhile stays.
+	updated, err := s.missingHooks()
+	if err != nil || updated == nil {
+		return err
+	}
+	if err := s.hooks.Write(updated); err != nil {
+		return err
+	}
+	s.logger.Info("Codex hooks installed", "executable", s.executable)
+	return nil
+}
+
+// missingHooks is the hooks file with Gitika's hooks added, or nil when it has them already.
+func (s *Setup) missingHooks() ([]byte, error) {
+	current, err := s.hooks.Read()
+	if err != nil {
+		return nil, err
+	}
+	installed, err := hooksDocument.Installed(current, hookEventNames)
+	if err != nil {
+		return nil, err
+	}
+	owned := s.owned()
+	updated, err := hooksDocument.With(current, owned)
+	if err != nil || installed.Matches(owned) {
+		return nil, err
+	}
+	return updated, nil
+}
+
+func (s *Setup) register(ctx context.Context) error {
+	registration, err := s.cli.Registration(ctx)
+	if err != nil {
+		return err
+	}
+	if registration.runs(s.executable) {
+		return nil
+	}
+	if err := s.cli.Register(ctx, s.executable); err != nil {
+		return err
+	}
+	s.logger.Info("gitika registered with Codex", "executable", s.executable)
+	return nil
+}
+
+func (s *Setup) Disconnect(ctx context.Context) error {
+	current, err := s.hooks.Read()
+	if err != nil {
+		return err
+	}
+	installed, err := hooksDocument.Installed(current, hookEventNames)
+	if err != nil {
+		return err
+	}
+	if installed.Count() > 0 {
+		updated, err := hooksDocument.Without(current, hookEventNames)
+		if err != nil {
+			return err
+		}
+		if err := s.hooks.Write(updated); err != nil {
+			return err
+		}
+	}
+	registration, err := s.cli.Registration(ctx)
+	if errors.Is(err, ErrNotFound) || (err == nil && !registration.isRegistered()) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.cli.Unregister(ctx)
+}
+
+// Status asks Codex and reads its hooks file, so it takes as long as running codex does. A trust check that
+// fails leaves the review state unknown rather than reporting a problem the user cannot act on.
+func (s *Setup) Status(ctx context.Context) Status {
+	registration, err := s.cli.Registration(ctx)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return Status{}
+	case err != nil:
+		s.logger.Warn("Codex registration unknown", "error", err)
+		return Status{Error: err.Error()}
+	}
+	status := Status{IsInstalled: true}
+	if registration.isRegistered() && !registration.runs(s.executable) {
+		status.RegisteredCommand = strings.TrimSpace(registration.Command + " " + strings.Join(registration.Args, " "))
+	}
+	current, err := s.hooks.Read()
+	var installed agenthooks.Installations
+	if err == nil {
+		installed, err = hooksDocument.Installed(current, hookEventNames)
+	}
+	if err != nil {
+		status.Error = err.Error()
+		return status
+	}
+	owned := s.owned()
+	status.IsHookInstalled = installed.Matches(owned)
+	status.IsConnected = status.IsHookInstalled && registration.runs(s.executable)
+	if status.IsHookInstalled {
+		states, err := s.cli.HookTrust(ctx)
+		if err != nil {
+			status.Error = "checking whether Codex runs Gitika's hooks: " + err.Error()
+			return status
+		}
+		review, unlisted := reviewOf(states, owned)
+		if unlisted != "" {
+			status.Error = "Codex does not load Gitika's " + unlisted + " hook from " + s.hooks.Path +
+				"; check that Codex and Gitika use the same CODEX_HOME"
+			return status
+		}
+		status.NeedsHookReview = review
+	}
+	return status
+}
+
+// reviewOf reports whether a Gitika hook Codex loads waits for the person's approval, and names the first owned hook
+// Codex does not list at all: hooks/list then read another file than the one Gitika wrote.
+func reviewOf(states []HookState, owned []agenthooks.Owned) (review bool, unlisted string) {
+	for _, hook := range owned {
+		listed := false
+		for _, state := range states {
+			if state.EventName == listedEventNames[hook.Event] && state.Command == hook.Hook.Command {
+				listed = true
+				review = review || !state.runs()
+			}
+		}
+		if !listed && unlisted == "" {
+			unlisted = hook.Event
+		}
+	}
+	return review, unlisted
+}
+
+// ServerCommand registers the MCP server by hand.
+func (s *Setup) ServerCommand() string {
+	return "codex mcp add " + mcpServerName + " -- " + agenthooks.ShellQuote(s.executable) + " " + mcpSubcommand
+}
+
+// HookSettings is the exact ~/.codex/hooks.json content Connect merges in, for setting it up by hand.
+func (s *Setup) HookSettings() string {
+	settings, err := hooksDocument.With(nil, s.owned())
+	if err != nil {
+		return ""
+	}
+	return string(settings)
+}

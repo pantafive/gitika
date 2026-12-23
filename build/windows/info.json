@@ -1,0 +1,14 @@
+{
+	"fixed": {
+		"file_version": "0.0.1"
+	},
+	"info": {
+		"0000": {
+			"ProductVersion": "0.0.1",
+			"CompanyName": "Gitika contributors",
+			"FileDescription": "Tray app for GitHub and GitLab notifications with flexible filters",
+			"LegalCopyright": "(c) 2026 Gitika contributors",
+			"ProductName": "Gitika"
+		}
+	}
+}

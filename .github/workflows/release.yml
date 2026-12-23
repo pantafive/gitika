@@ -1,0 +1,153 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+# Queue tag pushes; never cancel a job in the middle of signing or notarization.
+concurrency:
+  group: release
+
+jobs:
+  release:
+    name: Sign, notarize and publish
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The tag becomes the bundle version and the cask's version; a suffix or an older number would hand
+      # Homebrew a downgrade. Re-running the same version heals a partial release.
+      - name: Validate release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Tag $GITHUB_REF_NAME is not vX.Y.Z" >&2
+            exit 1
+          fi
+          LATEST=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
+          LATEST=${LATEST#v}
+          if [ -n "$LATEST" ] && [ "$(printf '%s\n%s\n' "$LATEST" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
+            echo "Tag v$VERSION is not above the latest release v$LATEST" >&2
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: "2026.11.5"
+
+      - name: Build the universal app
+        run: |
+          plutil -replace CFBundleShortVersionString -string "$VERSION" build/darwin/Info.plist
+          plutil -replace CFBundleVersion -string "$VERSION" build/darwin/Info.plist
+          mise exec -- wails3 task darwin:package:universal
+
+      # After the build, so that no package installed or run by it can reach the signing key.
+      - name: Import signing certificate
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.DEVELOPER_ID_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+        run: |
+          trap 'rm -f "$RUNNER_TEMP/cert.p12"' EXIT
+          KEYCHAIN=$RUNNER_TEMP/build.keychain-db
+          KEYCHAIN_PASSWORD=$(uuidgen)
+          echo "$CERTIFICATE_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychain -d user -s "$KEYCHAIN"
+          echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+
+      - name: Sign with Developer ID
+        env:
+          IDENTITY: ${{ secrets.DEVELOPER_ID_IDENTITY }}
+        run: |
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" bin/Gitika.app
+          # Installed copies take an update only when it meets this requirement.
+          codesign --verify --strict --deep --verbose=2 -R build/darwin/update-requirement.txt bin/Gitika.app
+          lipo -archs bin/Gitika.app/Contents/MacOS/gitika | grep -q 'x86_64 arm64'
+
+      - name: Notarize and package
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          IDENTITY: ${{ secrets.DEVELOPER_ID_IDENTITY }}
+        run: |
+          set -o pipefail
+          # One store-credentials call instead of a password visible in ps on every long submit.
+          xcrun notarytool store-credentials gitika-ci --keychain "$KEYCHAIN" \
+            --apple-id "$APPLE_ID" --team-id "$TEAM_ID" --password "$APP_PASSWORD" --no-validate
+
+          # `submit --wait` exits 0 even when the verdict is Invalid, so the verdict is checked.
+          notarize() {
+            xcrun notarytool submit "$1" --keychain "$KEYCHAIN" --keychain-profile gitika-ci --wait \
+              | tee "$RUNNER_TEMP/notary.log"
+            grep -q "status: Accepted" "$RUNNER_TEMP/notary.log"
+          }
+
+          ditto -c -k --keepParent bin/Gitika.app "$RUNNER_TEMP/Gitika.zip"
+          notarize "$RUNNER_TEMP/Gitika.zip"
+          xcrun stapler staple bin/Gitika.app
+
+          mise exec -- wails3 task darwin:create:dmg
+          codesign --force --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" bin/Gitika.dmg
+          notarize bin/Gitika.dmg
+          xcrun stapler staple bin/Gitika.dmg
+          spctl --assess --type open --context context:primary-signature --verbose bin/Gitika.dmg
+
+          mkdir -p dist
+          cp bin/Gitika.dmg dist/Gitika.dmg
+          cp bin/Gitika.dmg "dist/Gitika-$VERSION.dmg"
+
+          # What the app updates itself from: the updater unpacks a zip that holds the stapled app alone, and refuses
+          # one whose checksum differs. --norsrc keeps extended attributes from becoming files the signature lacks.
+          ditto -c -k --norsrc --keepParent bin/Gitika.app "dist/Gitika-$VERSION.zip"
+          (cd dist && shasum -a 256 "Gitika-$VERSION.zip" > SHA256SUMS)
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --title "Gitika $VERSION" --generate-notes --draft
+          fi
+          gh release upload "$GITHUB_REF_NAME" dist/Gitika.dmg "dist/Gitika-$VERSION.dmg" \
+            "dist/Gitika-$VERSION.zip" dist/SHA256SUMS --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false
+
+      # Only after the release is public: the cask must never point at a draft. TAP_DEPLOY_KEY is the private half of
+      # a deploy key with write access to the tap repository alone. A failure here leaves the release live; re-running
+      # is safe.
+      - name: Check out the Homebrew tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: pantafive/homebrew-tap
+          ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}
+          path: tap
+
+      - name: Bump the Homebrew cask
+        run: |
+          SHA256=$(shasum -a 256 "dist/Gitika-$VERSION.dmg" | awk '{print $1}')
+          cd tap
+          sed -i '' \
+            -e "s/^  version .*/  version \"$VERSION\"/" \
+            -e "s/^  sha256 .*/  sha256 \"$SHA256\"/" Casks/gitika.rb
+          if git diff --quiet; then
+            echo "Cask already at $VERSION"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -am "gitika $VERSION"
+          git push

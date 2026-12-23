@@ -1,0 +1,29 @@
+name: render
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS demo renders
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: "2026.11.5"
+
+      - name: Render in WKWebView and Chromium
+        run: mise exec -- wails3 task render
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-renders
+          path: |
+            screenshots/wkwebview/*.png
+            screenshots/chromium/*.png
+          if-no-files-found: error

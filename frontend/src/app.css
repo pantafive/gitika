@@ -1,0 +1,279 @@
+:root {
+  color-scheme: light dark;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --material: rgb(246 246 246 / 0.82);
+  --surface: rgb(255 255 255 / 0.62);
+  --surface-raised: rgb(252 252 252);
+  --label: rgb(0 0 0 / 0.85);
+  --label-secondary: rgb(0 0 0 / 0.5);
+  --label-tertiary: rgb(0 0 0 / 0.26);
+  --separator: rgb(0 0 0 / 0.1);
+  --fill: rgb(0 0 0 / 0.05);
+  --fill-strong: rgb(0 0 0 / 0.09);
+  --control: #fff;
+  --control-border: rgb(0 0 0 / 0.12);
+  --shadow: 0 0 0 0.5px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.1);
+  --shadow-float: 0 0 0 0.5px rgb(0 0 0 / 0.14), 0 10px 30px rgb(0 0 0 / 0.18);
+  --scrim: rgb(0 0 0 / 0.18);
+
+  /* The app's signature pink; deeper shades keep white labels and small text at 4.5:1. */
+  --accent: #ff4f8b;
+  --accent-fill: #d12a68;
+  --accent-text: var(--accent-fill);
+  --on-accent: #fff;
+  --red: #ff3b30;
+  --orange: #ff9500;
+  --yellow: #ffcc00;
+  --green: #28a745;
+  --purple: #af52de;
+
+  /* Type scale follows the macOS text styles for a compact popover. */
+  --type-title: 600 16px / 1.3 var(--font);
+  --type-body: 13px / 1.36 var(--font);
+  --type-callout: 12.5px / 1.3 var(--font);
+  --type-headline: 600 12.5px / 1.3 var(--font);
+  --type-secondary: 11.5px / 1.34 var(--font);
+  --type-caption: 11px / 1.28 var(--font);
+  --type-code: 600 28px / 1.2 var(--mono);
+
+  --control-height: 28px;
+  --switch-width: 38px;
+  --switch-height: 22px;
+  --switch-inset: 2px;
+  --switch-thumb: #fff;
+  --option-min-height: 32px;
+  --setting-min-height: 48px;
+  --setting-padding-block: 8px;
+  --setting-padding-inline: 14px;
+  --disabled-opacity: 0.4;
+  --focus-ring: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  --gutter: 16px;
+  --radius: 6px;
+  --radius-large: 12px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+
+  font: var(--type-body);
+  color: var(--label);
+  accent-color: var(--accent);
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --material: rgb(36 36 38 / 0.78);
+    --surface: rgb(255 255 255 / 0.05);
+    --surface-raised: rgb(44 44 46);
+    --label: rgb(255 255 255 / 0.86);
+    --label-secondary: rgb(255 255 255 / 0.55);
+    --label-tertiary: rgb(255 255 255 / 0.25);
+    --separator: rgb(255 255 255 / 0.1);
+    --fill: rgb(255 255 255 / 0.06);
+    --fill-strong: rgb(255 255 255 / 0.11);
+    --control: rgb(255 255 255 / 0.1);
+    --control-border: rgb(255 255 255 / 0.08);
+    --shadow: 0 0 0 0.5px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.3);
+    --shadow-float: 0 0 0 0.5px rgb(255 255 255 / 0.12), 0 10px 30px rgb(0 0 0 / 0.5);
+    --scrim: rgb(0 0 0 / 0.35);
+
+    --accent: #ff6b9d;
+    --accent-fill: #db2d6e;
+    --accent-text: var(--accent);
+    --red: #ff453a;
+    --orange: #ff9f0a;
+    --yellow: #ffd60a;
+    --green: #32d74b;
+    --purple: #bf5af2;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+#app {
+  height: 100%;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+input:focus-visible,
+select:focus-visible {
+  outline-offset: 0;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.text-field {
+  width: 100%;
+  height: var(--control-height);
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  font: var(--type-callout);
+  background: var(--control);
+  box-shadow: var(--shadow);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.text-field::placeholder {
+  color: var(--label-tertiary);
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control-height);
+  padding: 0 14px;
+  border: 0;
+  border-radius: 7px;
+  font: var(--type-callout);
+  background: var(--control);
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+}
+
+.button:active:not(:disabled) {
+  filter: brightness(0.93);
+}
+
+.button:disabled {
+  opacity: var(--disabled-opacity);
+}
+
+.button.primary {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  box-shadow: none;
+}
+
+.button.destructive {
+  color: var(--red);
+}
+
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--label-secondary);
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--fill-strong);
+  color: var(--label);
+}
+
+.icon-button:disabled {
+  opacity: var(--disabled-opacity);
+}
+
+.group {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-radius: var(--radius-large);
+  background: var(--surface);
+  box-shadow: 0 0 0 0.5px var(--separator);
+}
+
+.group > * + * {
+  border-top: 0.5px solid var(--separator);
+}
+
+/* A titled section of a scrolling screen: the title, its help, and an action pushed to the end. */
+.section-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control-height);
+  margin: 0 14px 8px;
+}
+
+.section-heading h2 {
+  margin: 0;
+  color: var(--label-secondary);
+  font: var(--type-headline);
+}
+
+.section-heading .end {
+  margin-left: auto;
+}
+
+.help-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.error-text {
+  color: var(--red);
+  font: var(--type-secondary);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.scroller {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  /* A classic scrollbar keeps its room, so content does not shift when it starts to scroll. */
+  scrollbar-gutter: stable;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    /* biome-ignore-start lint/complexity/noImportantStyles: reduced motion has to win over scoped component animations */
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    /* biome-ignore-end lint/complexity/noImportantStyles: reduced motion has to win over scoped component animations */
+  }
+}

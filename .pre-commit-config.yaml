@@ -1,0 +1,52 @@
+default_language_version:
+  python: python3.15
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: detect-private-key
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  - repo: local
+    hooks:
+      - id: go-mod-tidy
+        name: go mod tidy
+        entry: go mod tidy -diff
+        language: system
+        files: (\.go|go\.mod|go\.sum)$
+        pass_filenames: false
+      - id: golangci-lint
+        name: golangci-lint
+        entry: golangci-lint run --fix
+        language: system
+        types: [go]
+        pass_filenames: false
+      - id: biome
+        name: biome
+        entry: npm --prefix frontend run lint -- --write
+        language: system
+        files: ^frontend/
+        exclude: ^frontend/bindings/
+        pass_filenames: false
+      - id: svelte-check
+        name: svelte-check
+        entry: npm --prefix frontend run check
+        language: system
+        files: ^frontend/
+        pass_filenames: false
+      - id: frontend-test
+        name: frontend tests
+        entry: npm --prefix frontend test
+        language: system
+        files: ^(frontend/|rules/testdata/filter_cases\.json$)
+        pass_filenames: false
