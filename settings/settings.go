@@ -30,7 +30,7 @@ type Preferences struct {
 	Language string `json:"language,omitempty"`
 	// UpdatesAutomatically installs a newer release without a press.
 	UpdatesAutomatically bool `json:"updatesAutomatically,omitempty"`
-	// AttemptedUpdate is the release last installed that way, which is not tried again after a failure or a restart.
+	// AttemptedUpdate is the release last installed, by itself or by a press; it is not tried again without a press.
 	AttemptedUpdate string `json:"attemptedUpdate,omitempty"`
 }
 

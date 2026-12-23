@@ -255,3 +255,42 @@ func TestUnfinishedNamesTheVersionThatDidNotStart(t *testing.T) {
 		})
 	}
 }
+
+func TestDownloadRemovesWhatAKilledRunLeft(t *testing.T) {
+	published := releaseOf(t, bundle(t, identifier, newest, "13.3", nil))
+	other := filepath.Join(t.TempDir(), "Other.zip")
+	source := filepath.Join(t.TempDir(), "Other.app")
+	require.NoError(t, os.Mkdir(source, 0o755))
+	run(t, "ditto", "-c", "-k", "--norsrc", "--keepParent", source, other)
+	othersArchive, err := os.ReadFile(other)
+	require.NoError(t, err)
+
+	for name, given := range map[string]struct {
+		folder, file string
+		content      []byte
+		isKept       bool
+	}{
+		"unpacked":                  {folder: "wails-update-1", file: "Rocket.app/Contents/Info.plist"},
+		"downloaded":                {folder: "wails-update-1", file: "Gitika-1.1.0.zip", content: published.archive},
+		"partly downloaded":         {folder: "wails-update-1", file: ".artifact", content: published.archive[:len(published.archive)/2]},
+		"another app's, unpacked":   {folder: "wails-update-1", file: "Other.app/Contents/Info.plist", isKept: true},
+		"another app's, downloaded": {folder: "wails-update-1", file: ".artifact", content: othersArchive, isKept: true},
+		"no bytes yet":              {folder: "wails-update-1", file: ".artifact", isKept: true},
+		"a folder of the person's":  {folder: "backup", file: "Rocket.app/Contents/Info.plist", isKept: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, publish(t, release{tag: "v" + newest}), requirement)
+			beside := filepath.Dir(filepath.Dir(filepath.Dir(f.infoPlist)))
+			left := filepath.Join(beside, given.folder, given.file)
+			require.NoError(t, os.MkdirAll(filepath.Dir(left), 0o755))
+			require.NoError(t, os.WriteFile(left, given.content, 0o600))
+
+			err := f.updates.Download(t.Context())
+
+			require.Error(t, err, "the published archive is empty")
+			_, err = os.Stat(filepath.Join(beside, given.folder))
+			assert.Equal(t, given.isKept, err == nil)
+			assert.FileExists(t, f.infoPlist)
+		})
+	}
+}
