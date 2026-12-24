@@ -186,5 +186,5 @@ func (t RepositoryThread) event(scope RepositoryScope) Event {
 // Watched is the topic an opened event's thread becomes when the subscription watches new threads.
 func (t RepositoryThread) Watched(scope RepositoryScope) WatchedTopic {
 	topic := Topic{Account: scope.Account, Repository: scope.Repository, Number: t.Number, Type: t.Type}
-	return WatchedTopic{Topic: topic, Details: Details{Title: t.Title, URL: t.URL, State: t.State}}
+	return WatchedTopic{Topic: topic, Details: Details{Title: t.Title, URL: t.URL, State: t.State, Confidential: t.Confidential}}
 }

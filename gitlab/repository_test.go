@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,12 +26,15 @@ type projectForge struct {
 	pages   [][2]string
 	rest    map[string]string
 	queries []string
+	// behind is how far the server's clock is behind.
+	behind time.Duration
 }
 
 func newProjectForge(t *testing.T) (*projectForge, *gitlab.Watcher) {
 	t.Helper()
 	fake := &projectForge{rest: map[string]string{}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Date", time.Now().Add(-fake.behind).UTC().Format(http.TimeFormat))
 		if r.URL.Path != "/api/graphql" {
 			body, ok := fake.rest[r.URL.EscapedPath()]
 			if !ok {

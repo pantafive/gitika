@@ -157,9 +157,8 @@ func (c *Client) Work(ctx context.Context) ([]attention.Work, error) {
 		for ref, item := range items {
 			isOwn := strings.EqualFold(item.Author, c.account.Login) || item.Assigned == inbox.Present
 			if isOwn && item.Conflicts == inbox.Unknown {
-				if err := c.checkMerge(ctx, ref.Repository, ref.Number); err != nil {
-					return nil, err
-				}
+				// A failed check leaves the conflict unknown until the next refresh asks again.
+				_ = c.checkMerge(ctx, ref.Repository, ref.Number)
 			}
 			result = append(result, item)
 		}

@@ -202,7 +202,7 @@ func (w *Watcher) LookupTyped(ctx context.Context, repository string, number int
 	if !ok {
 		return watch.WatchedTopic{}, missingTopic(topic)
 	}
-	found := watch.WatchedTopic{Topic: topic, Details: watch.Details{Title: head.Title, URL: head.WebURL, State: threadState(head.State)}}
+	found := watch.WatchedTopic{Topic: topic, Details: watch.Details{Title: head.Title, URL: head.WebURL, State: threadState(head.State), Confidential: head.Confidential}}
 	if topicType == watch.TopicPullRequest {
 		found.ClosingIssues, err = w.closingIssues(ctx, topic)
 	}
@@ -232,7 +232,8 @@ func topicPath(topic watch.Topic) string {
 func (w *Watcher) closingIssues(ctx context.Context, topic watch.Topic) ([]watch.Reference, error) {
 	issues, err := everyPage[struct {
 		workListing
-		Title string
+		Title        string
+		Confidential bool
 	}](ctx, w.client, topicPath(topic)+"/closes_issues", url.Values{})
 	if err != nil {
 		return nil, fmt.Errorf("reading the issues %s closes: %w", topic, err)
@@ -245,7 +246,9 @@ func (w *Watcher) closingIssues(ctx context.Context, topic watch.Topic) ([]watch
 	for _, issue := range issues {
 		// An issue of an external tracker has no project here.
 		if ref, err := issue.ref(inbox.SubjectIssue, install.Path); err == nil {
-			references = append(references, watch.Reference{Repository: ref.Repository, Number: ref.Number, Title: issue.Title, URL: issue.WebURL})
+			references = append(references, watch.Reference{
+				Repository: ref.Repository, Number: ref.Number, Title: issue.Title, URL: issue.WebURL, Confidential: issue.Confidential,
+			})
 		}
 	}
 	return references, nil

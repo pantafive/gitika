@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pantafive/gitika/forge"
@@ -38,6 +39,8 @@ type Client struct {
 	// access token in PRIVATE-TOKEN.
 	isOAuth bool
 	http    *http.Client
+	// clockLead is how far the server's clock, by its last answer, is ahead of this computer's.
+	clockLead atomic.Int64
 
 	mu sync.Mutex
 	// commented are the merge requests the viewer commented on, read up to commentedThrough.
@@ -240,6 +243,9 @@ func (c *Client) doRequest(req *http.Request, read func(*http.Response) error) (
 	defer func() {
 		err = errors.Join(err, resp.Body.Close())
 	}()
+	if at, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
+		c.clockLead.Store(int64(time.Until(at)))
+	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		return fmt.Errorf("gitlab: %s %s: %w", req.Method, req.URL.Path, forge.ErrUnauthorized)
 	}

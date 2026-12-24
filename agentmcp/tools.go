@@ -279,7 +279,7 @@ func (s *server) closingSuggestion(ctx context.Context, watched []watch.WatchedT
 	}
 	lines := make([]string, 0, len(closing))
 	for _, issue := range closing {
-		lines = append(lines, fmt.Sprintf("- %s %q (%s)", issue, issue.Title, issue.URL))
+		lines = append(lines, fmt.Sprintf("- %s %q (%s)", issue, issue.Title, issue.URL)+confidentialMark(issue.Confidential))
 	}
 	return titled("The watched pull requests close these issues, which are not watched:", lines) +
 		"\nWatch the ones that matter for this task by passing their URLs to watch."
@@ -310,6 +310,13 @@ func titled(heading string, lines []string) string {
 	return heading + "\n" + agentmessage.Untrusted(strings.Join(lines, "\n"))
 }
 
+func confidentialMark(isConfidential bool) string {
+	if isConfidential {
+		return watch.ConfidentialMark
+	}
+	return ""
+}
+
 func describeAll(topics []watch.WatchedTopic) []string {
 	lines := make([]string, 0, len(topics))
 	for _, t := range topics {
@@ -317,7 +324,7 @@ func describeAll(topics []watch.WatchedTopic) []string {
 		if !ok {
 			noun = "topic"
 		}
-		lines = append(lines, fmt.Sprintf("- %s %s %q (%s)", noun, t.Topic, t.Title, t.URL))
+		lines = append(lines, fmt.Sprintf("- %s %s %q (%s)", noun, t.Topic, t.Title, t.URL)+confidentialMark(t.Confidential))
 	}
 	return lines
 }

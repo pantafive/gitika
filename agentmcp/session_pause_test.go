@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -119,6 +120,28 @@ func TestRememberedPauseSkipsDiscoveryUntilResumed(t *testing.T) {
 	assert.Contains(t, result.Content[0].Text, "no new targets")
 	assert.EqualValues(t, 1, discoveries.Load())
 	assert.Equal(t, filepath.Clean(directory), filepath.Clean(*discoveryDirectory.Load()))
+}
+
+func TestSyncContextMarksAConfidentialIssue(t *testing.T) {
+	answers := map[string]string{
+		"rev-parse": t.TempDir() + "\nvalve", "remote": "origin\thttps://github.com/octo-org/rocket.git (fetch)",
+		"pr": `[{"url":"` + rocketURL + `","closingIssuesReferences":[{"url":"` + rocketIssueURL + `"}]}]`,
+	}
+	s := startSessionWith(t, true, func(options *agentmcp.Options) {
+		options.Repository = &codex.Repository{Now: time.Now, Run: func(_ context.Context, _ string, arguments ...string) ([]byte, error) {
+			return []byte(answers[arguments[1]]), nil
+		}}
+	})
+	secret := launchIssue
+	secret.Confidential = true
+
+	s.callTool(1, "sync_context", map[string]any{"cwd": t.TempDir()})
+	app := s.connection()
+	app.answer(t, pauseResponse(false))
+	app.answer(t, agentwire.Response{Topics: []watch.WatchedTopic{rocket}})
+	app.answer(t, agentwire.Response{Topics: []watch.WatchedTopic{secret}})
+
+	assert.Equal(t, text("Automatically watching "+rocketURL+", "+rocketIssueURL+watch.ConfidentialMark+"."), s.toolResult(1))
 }
 
 func TestSyncContextReportsDiscoveryFailureAndKeepsTheConnection(t *testing.T) {

@@ -429,9 +429,9 @@ func TestSinceReportsWhatIsDatedAfterTheMoment(t *testing.T) {
 
 func TestLookupTypedTellsAMergeRequestFromTheIssueOfItsNumber(t *testing.T) {
 	fake, watcher := newWatchForge(t)
-	fake.issueHead = strings.Replace(fake.issueHead, "Tune valve", "Valve leaks", 1)
+	fake.issueHead = strings.Replace(strings.Replace(fake.issueHead, "Tune valve", "Valve leaks", 1), `"confidential":false`, `"confidential":true`, 1)
 	fake.closes = []string{
-		recorded("closedIssue", changes{"iid": 9, "web_url": fake.origin + rocketURL + "/-/work_items/9"}),
+		recorded("closedIssue", changes{"iid": 9, "confidential": true, "web_url": fake.origin + rocketURL + "/-/work_items/9"}),
 		// GitLab's documentation of closes_issues shows an issue of an external tracker so.
 		`{"id":"ROCKET-1","title":"In another tracker"}`,
 	}
@@ -444,10 +444,11 @@ func TestLookupTypedTellsAMergeRequestFromTheIssueOfItsNumber(t *testing.T) {
 	assert.Equal(t, valveMR, mergeRequest.Topic)
 	assert.Equal(t, "Tune valve", mergeRequest.Title)
 	assert.Equal(t, []watch.Reference{{
-		Repository: valveMR.Repository, Number: 9, Title: "Valve leaks", URL: fake.origin + rocketURL + "/-/work_items/9",
+		Repository: valveMR.Repository, Number: 9, Title: "Valve leaks", URL: fake.origin + rocketURL + "/-/work_items/9", Confidential: true,
 	}}, mergeRequest.ClosingIssues)
 	assert.Equal(t, valveIssue, issue.Topic)
 	assert.Equal(t, "Valve leaks", issue.Title)
+	assert.True(t, issue.Confidential)
 
 	_, err = watcher.LookupTyped(t.Context(), valveMR.Repository, 6, watch.TopicIssue)
 	assert.ErrorContains(t, err, "octo-org/launch/rocket#6: not found")

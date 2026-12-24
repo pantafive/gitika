@@ -155,6 +155,8 @@ type Reference struct {
 	Number     int    `json:"number"`
 	Title      string `json:"title"`
 	URL        string `json:"url"`
+	// Confidential is true for a confidential issue on GitLab.
+	Confidential bool `json:"confidential,omitempty"`
 }
 
 func (r Reference) String() string {
@@ -165,6 +167,8 @@ type Details struct {
 	Title string `json:"title"`
 	URL   string `json:"url"`
 	State string `json:"state"`
+	// Confidential is true for a confidential issue on GitLab.
+	Confidential bool `json:"confidential,omitempty"`
 	// ClosingIssues are the issues a pull request closes when merged.
 	ClosingIssues []Reference `json:"closingIssues,omitempty"`
 }

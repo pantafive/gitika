@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,7 +103,7 @@ func TestReadAuthorLooksUpWhatLeftTheOpenOnesAndKeepsWhatWasClosed(t *testing.T)
 	fake.rest[watchProject+"/merge_requests/8/resource_state_events"] = string(list(changeJSON("stateEvents.closed", 9, 12)))
 	fake.pages = [][2]string{
 		{`iids: ["5"]`, pageJSON("", authoredJSON(5, "merged", nil))},
-		{`createdAfter: "2026-10-12T08:00:00Z"`, pageJSON("", authoredJSON(8, "closed", nil), authoredJSON(7, "opened", nil))},
+		{"createdAfter", pageJSON("", authoredJSON(8, "closed", nil), authoredJSON(7, "opened", nil))},
 		{`after: "older"`, pageJSON("", authoredJSON(6, "opened", nil))},
 		{"state: opened", pageJSON("older", authoredJSON(7, "opened", nil))},
 	}
@@ -125,6 +126,21 @@ func TestReadAuthorLooksUpWhatLeftTheOpenOnesAndKeepsWhatWasClosed(t *testing.T)
 	assert.Equal(t, []state{
 		{4, "merged", ""}, {5, "merged", "octo-org/launch/rocket!5:merged/7"}, {6, "open", ""}, {7, "open", ""}, {8, "closed", "octo-org/launch/rocket!8:closed/9"},
 	}, states)
+}
+
+func TestReadAuthorAsksForTheOpenedSinceAMomentOfTheServersClock(t *testing.T) {
+	fake, watcher := newProjectForge(t)
+	fake.behind = 5 * time.Minute
+	fake.pages = [][2]string{{"mergeRequests(", pageJSON("")}}
+	moment := time.Date(2026, 10, 12, 8, 0, 0, 0, time.UTC)
+
+	_, err := watcher.ReadAuthor(t.Context(), samScope, nil, moment)
+
+	require.NoError(t, err)
+	_, asked, _ := strings.Cut(fake.queries[len(fake.queries)-1], `createdAfter: "`)
+	since, err := time.Parse(time.RFC3339, asked[:len("2026-10-12T08:00:00Z")])
+	require.NoError(t, err)
+	assert.WithinDuration(t, moment.Add(-fake.behind), since, 5*time.Second)
 }
 
 func TestReadAuthorKeepsAClosedOneAsItWas(t *testing.T) {

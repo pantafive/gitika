@@ -77,7 +77,7 @@ func (s *server) watchDiscovered(ctx context.Context, urls []string) toolResult 
 			return errorResult("Automatic subscription could not be established: " + problem)
 		}
 		if len(response.Topics) > 0 {
-			added = append(added, url)
+			added = append(added, url+confidentialMark(response.Topics[0].Confidential))
 		}
 	}
 	if len(added) == 0 {

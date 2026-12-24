@@ -120,7 +120,7 @@ func TestWorkAsksGitLabToLookForConflictsOfTheViewersOwnMergeRequests(t *testing
 	const answer = `{"target":{"iid":"%d","title":"Tune valve","state":"opened","webUrl":"https://gitlab.example.com/octo-group/rocket/-/merge_requests/%[1]d",
 		"author":{"username":%q},"assignees":{"nodes":[],"pageInfo":{"hasNextPage":false}},"conflicts":%t,"mergeStatusEnum":%q}}`
 	var asked []string
-	own, conflicts := "UNCHECKED", false
+	own, conflicts, isFailing := "UNCHECKED", false, false
 	client := newForge(t, map[string]http.HandlerFunc{
 		"GET /api/v4/merge_requests": func(w http.ResponseWriter, r *http.Request) {
 			number := map[bool]int{true: 1, false: 2}[r.URL.Query().Get("scope") == "created_by_me"]
@@ -132,6 +132,10 @@ func TestWorkAsksGitLabToLookForConflictsOfTheViewersOwnMergeRequests(t *testing
 		},
 		"GET /api/v4/projects/{project}/merge_requests/{number}": func(w http.ResponseWriter, r *http.Request) {
 			asked = append(asked, r.PathValue("project")+"!"+r.PathValue("number"))
+			if isFailing {
+				http.Error(w, "down", http.StatusInternalServerError)
+				return
+			}
 			writeBody(t, w, `{}`)
 		},
 	})
@@ -146,7 +150,9 @@ func TestWorkAsksGitLabToLookForConflictsOfTheViewersOwnMergeRequests(t *testing
 	}
 
 	assert.Equal(t, map[int]inbox.Relation{1: inbox.Unknown, 2: inbox.Unknown}, read())
+	isFailing = true
+	assert.Equal(t, map[int]inbox.Relation{1: inbox.Unknown, 2: inbox.Unknown}, read(), "a check that fails takes nothing else away")
 	own, conflicts = "CANNOT_BE_MERGED", true
 	assert.Equal(t, map[int]inbox.Relation{1: inbox.Present, 2: inbox.Unknown}, read())
-	assert.Equal(t, []string{"octo-group/rocket!1"}, asked)
+	assert.Equal(t, []string{"octo-group/rocket!1", "octo-group/rocket!1"}, asked)
 }
