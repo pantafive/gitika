@@ -167,6 +167,28 @@ func (c *Client) getJSON(ctx context.Context, path string, query url.Values, int
 	return header, err
 }
 
+// everyPage reads a list to its last page.
+func everyPage[T any](ctx context.Context, c *Client, path string, query url.Values) ([]T, error) {
+	query.Set("per_page", "100")
+	var all []T
+	for page := "1"; page != ""; {
+		query.Set("page", page)
+		var items []T
+		header, err := c.getJSON(ctx, path, query, &items)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, items...)
+		page = header.Get("X-Next-Page")
+	}
+	return all, nil
+}
+
+// webURL is where people open the server, with the path GitLab may be installed under.
+func (c *Client) webURL() string {
+	return strings.TrimSuffix(strings.TrimRight(c.account.BaseURL, "/"), "/api/v4")
+}
+
 func (c *Client) do(ctx context.Context, method, path string, read func(*http.Response) error) (err error) {
 	endpoint := strings.TrimRight(c.account.BaseURL, "/") + path
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, http.NoBody)

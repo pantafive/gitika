@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/pantafive/gitika/forge"
 )
@@ -19,8 +18,7 @@ func (c *Client) graphQL(ctx context.Context, query string, variables map[string
 	if err != nil {
 		return fmt.Errorf("encoding gitlab query: %w", err)
 	}
-	endpoint := strings.TrimSuffix(strings.TrimRight(c.account.BaseURL, "/"), "/api/v4") + "/api/graphql"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.webURL()+"/api/graphql", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("building gitlab query: %w", err)
 	}

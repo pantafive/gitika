@@ -210,7 +210,7 @@ func (c *Client) workRefs(ctx context.Context) ([]inbox.SubjectRef, error) {
 		{"/merge_requests", inbox.SubjectPullRequest, url.Values{"scope": {"all"}, "reviewer_username": {c.account.Login}}},
 		{"/issues", inbox.SubjectIssue, url.Values{"scope": {"assigned_to_me"}}},
 	}
-	install, err := url.Parse(strings.TrimSuffix(strings.TrimRight(c.account.BaseURL, "/"), "/api/v4"))
+	install, err := url.Parse(c.webURL())
 	if err != nil {
 		return nil, err
 	}

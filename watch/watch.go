@@ -33,20 +33,16 @@ type Topic struct {
 // Event ids start with this string and must not change. GitHub numbers issues and pull requests together, so the type
 // stays out; GitLab numbers them apart and writes a merge request as !12.
 func (t Topic) String() string {
-	if t.Type == TopicPullRequest && t.numbersTypesApart() {
+	if t.Type == TopicPullRequest && t.Account.Forge() == forge.GitLab {
 		return fmt.Sprintf("%s!%d", t.Repository, t.Number)
 	}
 	return fmt.Sprintf("%s#%d", t.Repository, t.Number)
 }
 
-func (t Topic) numbersTypesApart() bool {
-	return t.Account.Forge() == forge.GitLab
-}
-
 // Answers tells whether the topic is the one of a type that its number names: on GitHub a number names one topic,
 // whatever type the URL says.
 func (t Topic) Answers(topicType TopicType) bool {
-	return t.Type == topicType || !t.numbersTypesApart()
+	return t.Type == topicType || t.Account.Forge() != forge.GitLab
 }
 
 type Kind = inbox.Kind

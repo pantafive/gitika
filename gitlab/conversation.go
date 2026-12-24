@@ -219,26 +219,20 @@ func (c *Client) commentedMergeRequests(ctx context.Context, since time.Time) ([
 		// The day itself is left out, and the server's time zone decides which day an event belongs to.
 		since = c.commentedThrough.AddDate(0, 0, -2)
 	}
-	query := url.Values{"action": {"commented"}, "after": {since.UTC().Format(time.DateOnly)}, "per_page": {"100"}}
-	for page := "1"; page != ""; {
-		query.Set("page", page)
-		var events []struct {
-			Note struct {
-				NoteableID   int64  `json:"notable_id"`
-				NoteableType string `json:"notable_type"`
-			}
+	events, err := everyPage[struct {
+		Note struct {
+			NoteableID   int64  `json:"notable_id"`
+			NoteableType string `json:"notable_type"`
 		}
-		header, err := c.getJSON(ctx, "/events", query, &events)
-		if err != nil {
-			return nil, err
+	}](ctx, c, "/events", url.Values{"action": {"commented"}, "after": {since.UTC().Format(time.DateOnly)}})
+	if err != nil {
+		return nil, err
+	}
+	for _, event := range events {
+		id := mergeRequestPrefix + strconv.FormatInt(event.Note.NoteableID, 10)
+		if event.Note.NoteableType == "MergeRequest" && !slices.Contains(c.commented, id) {
+			c.commented = append(c.commented, id)
 		}
-		for _, event := range events {
-			id := mergeRequestPrefix + strconv.FormatInt(event.Note.NoteableID, 10)
-			if event.Note.NoteableType == "MergeRequest" && !slices.Contains(c.commented, id) {
-				c.commented = append(c.commented, id)
-			}
-		}
-		page = header.Get("X-Next-Page")
 	}
 	c.commentedThrough = startedAt
 	return c.commented, nil
