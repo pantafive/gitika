@@ -299,7 +299,8 @@ func (r *authorReadRun) list(ctx context.Context, scope watch.AuthorScope, cache
 
 func (r *authorReadRun) listingURL(scope watch.AuthorScope, creator, state string, page int) string {
 	query := url.Values{"creator": {creator}, "state": {state}, "per_page": {strconv.Itoa(authorListingPageSize)}, "page": {strconv.Itoa(page)}}
-	return r.reader.rest.apiBase + "/repos/" + scope.Repository + "/issues?" + query.Encode()
+	owner, name, _ := strings.Cut(scope.Repository, "/")
+	return r.reader.rest.apiBase + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/issues?" + query.Encode()
 }
 
 // addClosed adds the pull requests opened from since on that are closed by now, the newest ones a scan has room for.

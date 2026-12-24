@@ -360,6 +360,21 @@ func TestAuthorReadCountsAPullRequestListedTwiceOnce(t *testing.T) {
 	assert.Len(t, result.PullRequests, 1)
 }
 
+func TestAuthorReadAsksForNothingButTheRepository(t *testing.T) {
+	var asked []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.EscapedPath())
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	scope := watch.AuthorScope{Repository: "octo-org/rocket?state=all&x", Author: "jane-doe"}
+
+	_, err := github.NewWatcher(forge.Account{ID: "github-jane", BaseURL: server.URL}, "token", server.Client()).ReadAuthor(t.Context(), scope, nil, time.Time{})
+
+	require.Error(t, err)
+	assert.Equal(t, []string{"/repos/octo-org/rocket%3Fstate=all&x/issues"}, asked)
+}
+
 func TestAuthorReadFindsAnAppByEitherLogin(t *testing.T) {
 	for _, author := range []string{"renovate", "renovate[bot]"} {
 		t.Run(author, func(t *testing.T) {
