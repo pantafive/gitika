@@ -122,6 +122,15 @@ func (s *authorScan) hasFound(id string) bool {
 	return slices.ContainsFunc(s.found, func(one authorMergeRequest) bool { return one.ID == id })
 }
 
+// isSettled tells that the previous scan already saw the merge request closed as it is now. Nothing of it is news, though
+// its target branch moves on.
+func (s *authorScan) isSettled(one authorMergeRequest) bool {
+	state := threadState(one.State)
+	return state != "open" && slices.ContainsFunc(s.previous, func(before watch.AuthorPullRequest) bool {
+		return before.ID == one.ID && before.State == state
+	})
+}
+
 // find lists the open merge requests, those that were open at the previous scan and, unless openedSince is zero, those
 // opened from then on.
 func (s *authorScan) find(ctx context.Context, openedSince time.Time) error {
@@ -164,7 +173,7 @@ func (s *authorScan) list(ctx context.Context, filter string, limit int) error {
 			return err
 		}
 		for _, one := range page.Nodes {
-			if s.hasFound(one.ID) {
+			if s.hasFound(one.ID) || s.isSettled(one) {
 				continue
 			}
 			s.found = append(s.found, one)
