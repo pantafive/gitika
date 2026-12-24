@@ -249,11 +249,8 @@ func (r *authorReadRun) read(
 			return r.result, err
 		}
 	}
-	if err := r.trimTerminals(); err != nil {
-		return r.result, err
-	}
-	slices.SortFunc(r.result.PullRequests, func(a, b watch.AuthorPullRequest) int { return a.Number - b.Number })
-	return r.result, nil
+	err = r.result.Retire()
+	return r.result, err
 }
 
 func (r *authorReadRun) openPulls(ctx context.Context, scope watch.AuthorScope) ([]watch.AuthorPullRequest, error) {
@@ -417,30 +414,6 @@ func (r *authorReadRun) payloads(ctx context.Context, ids []string) ([]*authorPu
 		return nil, errors.New("pull request inaccessible; coverage incomplete")
 	}
 	return payloads, nil
-}
-
-func (r *authorReadRun) trimTerminals() error {
-	terminalCount, reviewCount := 0, 0
-	for _, p := range r.result.PullRequests {
-		if p.State != "open" {
-			terminalCount++
-		}
-		reviewCount += len(p.Reviews)
-	}
-	slices.SortStableFunc(r.result.PullRequests, func(a, b watch.AuthorPullRequest) int { return a.ObservedAt.Compare(b.ObservedAt) })
-	r.result.PullRequests = slices.DeleteFunc(r.result.PullRequests, func(p watch.AuthorPullRequest) bool {
-		if p.State == "open" || (terminalCount <= watch.AuthorTerminalLimit && reviewCount <= watch.AuthorReviewLimit) {
-			return false
-		}
-		terminalCount--
-		reviewCount -= len(p.Reviews)
-		r.result.TerminalPruned++
-		return true
-	})
-	if reviewCount > watch.AuthorReviewLimit {
-		return fmt.Errorf("total open review retention limit exceeded (%d); coverage incomplete", watch.AuthorReviewLimit)
-	}
-	return nil
 }
 
 const authorReviewFields = `nodes{id url body state submittedAt updatedAt author{__typename login} commit{oid}} pageInfo{hasNextPage endCursor}`

@@ -3,7 +3,9 @@ package watch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,18 +26,40 @@ type AuthorScope struct {
 	Author        string          `json:"author"`
 }
 
-var authorLogin = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]*(\[bot\])?$`)
+var (
+	gitHubLogin = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]*(\[bot\])?$`)
+	gitLabLogin = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
+)
 
+// ParseAuthorScope reads a repository URL and a login of any forge; On then holds them to the rules of the account's own.
 func ParseAuthorScope(raw, author string) (AuthorScope, error) {
 	repository, err := ParseRepositoryScope(raw)
 	if err != nil {
 		return AuthorScope{}, err
 	}
 	author = strings.ToLower(strings.TrimSpace(author))
-	if !authorLogin.MatchString(author) {
-		return AuthorScope{}, errors.New("author must be a GitHub login, without @")
+	if !gitHubLogin.MatchString(author) && !gitLabLogin.MatchString(author) {
+		return AuthorScope{}, errAuthor
 	}
 	return AuthorScope{RepositoryURL: repository.RepositoryURL, Repository: repository.Repository, Author: author}, nil
+}
+
+var errAuthor = errors.New("author must be a login, without @")
+
+// On is the scope read by an account.
+func (s AuthorScope) On(account forge.AccountID) (AuthorScope, error) {
+	if _, err := (RepositoryScope{Repository: s.Repository}).On(account); err != nil {
+		return AuthorScope{}, err
+	}
+	login := gitHubLogin
+	if account.Forge() == forge.GitLab {
+		login = gitLabLogin
+	}
+	if !login.MatchString(s.Author) {
+		return AuthorScope{}, errAuthor
+	}
+	s.Account = account
+	return s, nil
 }
 
 type Revision struct {
@@ -111,6 +135,33 @@ type AuthorRead struct {
 	PullRequests   []AuthorPullRequest
 	Usage          Usage
 	RetryAt        time.Time
+}
+
+// Retire drops the terminal facts a scan has no room for, the longest observed first. It fails when the reviews of the
+// open pull requests alone are too many.
+func (r *AuthorRead) Retire() error {
+	terminalCount, reviewCount := 0, 0
+	for _, p := range r.PullRequests {
+		if p.State != "open" {
+			terminalCount++
+		}
+		reviewCount += len(p.Reviews)
+	}
+	slices.SortStableFunc(r.PullRequests, func(a, b AuthorPullRequest) int { return a.ObservedAt.Compare(b.ObservedAt) })
+	r.PullRequests = slices.DeleteFunc(r.PullRequests, func(p AuthorPullRequest) bool {
+		if p.State == "open" || (terminalCount <= AuthorTerminalLimit && reviewCount <= AuthorReviewLimit) {
+			return false
+		}
+		terminalCount--
+		reviewCount -= len(p.Reviews)
+		r.TerminalPruned++
+		return true
+	})
+	if reviewCount > AuthorReviewLimit {
+		return fmt.Errorf("total open review retention limit exceeded (%d); coverage incomplete", AuthorReviewLimit)
+	}
+	slices.SortFunc(r.PullRequests, func(a, b AuthorPullRequest) int { return a.Number - b.Number })
+	return nil
 }
 
 // AuthorChanges derives semantic changes without assigning application receipt IDs.

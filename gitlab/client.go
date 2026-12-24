@@ -231,6 +231,9 @@ func statusError(resp *http.Response) error {
 	if strings.Contains(said, "insufficient_scope") || strings.Contains(said, "insufficient_granular_scope") {
 		return fmt.Errorf("status %s: %s: %w", resp.Status, said, forge.ErrMissingScope)
 	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return fmt.Errorf("status %s: %s: %w", resp.Status, said, forge.ErrRateLimited)
+	}
 	return fmt.Errorf("status %s: %s", resp.Status, said)
 }
 

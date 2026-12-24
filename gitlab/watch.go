@@ -38,7 +38,11 @@ const topicNotesFields = `notes(last: 100) { nodes {
   id url body createdAt system author { username bot } position { filePath newLine oldLine } systemNoteMetadata { action }
 } }`
 
-var _ watch.TypedLookup = (*Watcher)(nil)
+var (
+	_ watch.TypedLookup      = (*Watcher)(nil)
+	_ watch.RepositoryReader = (*Watcher)(nil)
+	_ watch.AuthorReader     = (*Watcher)(nil)
+)
 
 // Watcher reads the head of every topic on each poll and the activity of a topic whose head changed.
 type Watcher struct {
@@ -196,11 +200,19 @@ func (w *Watcher) LookupTyped(ctx context.Context, repository string, number int
 	if !ok {
 		return watch.WatchedTopic{}, missingTopic(topic)
 	}
-	found := watch.WatchedTopic{Topic: topic, Details: watch.Details{Title: head.Title, URL: head.WebURL, State: head.State}}
+	found := watch.WatchedTopic{Topic: topic, Details: watch.Details{Title: head.Title, URL: head.WebURL, State: threadState(head.State)}}
 	if topicType == watch.TopicPullRequest {
 		found.ClosingIssues, err = w.closingIssues(ctx, topic)
 	}
 	return found, err
+}
+
+// threadState is a state in the words of the domain: GitLab locks a merge request while it merges.
+func threadState(state string) string {
+	if state == "opened" || state == "locked" {
+		return "open"
+	}
+	return state
 }
 
 func missingTopic(topic watch.Topic) error {

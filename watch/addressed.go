@@ -18,22 +18,35 @@ import (
 const AddressedScopeLimit = 16
 
 // AddressedScope names a signed-in account whose forge a session reads for what is addressed to the account itself:
-// mentions of it or of its teams, review requests and assignments. Owner narrows it to the repositories of one user
-// or organization; empty means every repository.
+// mentions of it or of its teams, review requests and assignments. Owner narrows it to the repositories of one user,
+// organization or GitLab group with its subgroups; empty means every repository.
 type AddressedScope struct {
 	Account forge.AccountID `json:"account"`
 	Owner   string          `json:"owner,omitempty"`
 }
 
-var ownerName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$`)
+var (
+	gitHubOwner = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$`)
+	gitLabGroup = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$`)
+	errOwner    = errors.New("organization must be a user, an organization or a GitLab group, such as octo-org")
+)
 
 // ParseAddressedOwner checks the owner a subscription narrows to; empty is valid and means every repository.
 func ParseAddressedOwner(raw string) (string, error) {
 	owner := strings.TrimSpace(raw)
-	if owner != "" && !ownerName.MatchString(owner) {
-		return "", errors.New("organization must be a GitHub user or organization login, such as octo-org")
+	if owner != "" && !gitHubOwner.MatchString(owner) && !gitLabGroup.MatchString(owner) {
+		return "", errOwner
 	}
 	return owner, nil
+}
+
+// On is the scope read by an account, held to the names of its forge.
+func (s AddressedScope) On(account forge.AccountID) (AddressedScope, error) {
+	if account.Forge() != forge.GitLab && s.Owner != "" && !gitHubOwner.MatchString(s.Owner) {
+		return AddressedScope{}, errOwner
+	}
+	s.Account = account
+	return s, nil
 }
 
 func (s AddressedScope) covers(account forge.AccountID, repository string) bool {
@@ -43,8 +56,7 @@ func (s AddressedScope) covers(account forge.AccountID, repository string) bool 
 	if s.Owner == "" {
 		return true
 	}
-	owner, _, _ := strings.Cut(repository, "/")
-	return strings.EqualFold(owner, s.Owner)
+	return strings.HasPrefix(strings.ToLower(repository), strings.ToLower(s.Owner)+"/")
 }
 
 type AddressedWatch struct {
@@ -137,6 +149,9 @@ func (s AddressedScope) mention(n inbox.Notification, login string) (Event, bool
 	}
 	var summary string
 	switch {
+	// GitLab makes a to-do for the mention itself, so its reason is never out of date.
+	case n.RawReason == "mentioned" || n.RawReason == "directly_addressed":
+		summary = "mentioned you"
 	case n.RawReason == "mention" && carries(n, func(body string) bool { return markdown.Mentions(body, login) }):
 		summary = "mentioned you"
 	case n.RawReason == "team_mention" && carries(n, markdown.MentionsTeam):
@@ -190,10 +205,6 @@ type AddressedRequest struct {
 	Author     forge.Actor
 }
 
-func (r AddressedRequest) key() string {
-	return string(r.Kind) + ":" + strings.ToLower(r.Repository) + "#" + strconv.Itoa(r.Number)
-}
-
 // Requested compares the account's current review requests and assignments, read at a time, with the known ones and
 // returns an event for each new one; the first reading reports none. GitHub's inbox repeats these reasons with
 // every later change of the subject, such as a push, so the forge's current lists, not its notifications, tell a
@@ -211,7 +222,7 @@ func (w *AddressedWatch) Requested(current []AddressedRequest, login string, at 
 		if !ok || !w.Scope.covers(w.Scope.Account, r.Repository) || isOwnAssignment {
 			continue
 		}
-		key := r.key()
+		key := string(r.Kind) + ":" + strings.ToLower(topic.String())
 		if slices.Contains(keys, key) {
 			continue
 		}

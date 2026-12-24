@@ -69,6 +69,40 @@ func TestAccountsOnHost_MatchesTheWebHost(t *testing.T) {
 	}
 }
 
+func TestAnAddressedSubscriptionPicksTheAccountItNames(t *testing.T) {
+	gitHub := agentAccount{account: forge.Account{ID: "github:api.github.com:jane-doe", Forge: forge.GitHub, Login: "jane-doe"}}
+	gitLab := agentAccount{account: forge.Account{ID: "gitlab:gitlab.com:jane-doe", Forge: forge.GitLab, Login: "jane-doe"}}
+	selfHosted := agentAccount{account: forge.Account{ID: "gitlab:gitlab.example.com:jane", Forge: forge.GitLab, Login: "jane"}}
+	cases := map[string]struct {
+		signedIn  []agentAccount
+		requested forge.AccountID
+		want      forge.AccountID
+		wantError string
+	}{
+		"the only account":                      {signedIn: []agentAccount{gitLab}, want: gitLab.account.ID},
+		"the only one on GitHub next to GitLab": {signedIn: []agentAccount{gitLab, selfHosted, gitHub}, want: gitHub.account.ID},
+		"a login on both":                       {signedIn: []agentAccount{gitLab, gitHub}, requested: "Jane-Doe", want: gitHub.account.ID},
+		"a login on GitLab only":                {signedIn: []agentAccount{gitHub, selfHosted}, requested: "jane", want: selfHosted.account.ID},
+		"an account ID":                         {signedIn: []agentAccount{gitHub, gitLab}, requested: gitLab.account.ID, want: gitLab.account.ID},
+		"two on GitLab":                         {signedIn: []agentAccount{gitLab, selfHosted}, wantError: "supply account"},
+		"a login nobody signed in with":         {signedIn: []agentAccount{gitHub}, requested: "richard-roe", wantError: "not signed in"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			connection := &agentConnection{watch: &agentWatch{accounts: func() []agentAccount { return tc.signedIn }}}
+
+			scope, err := connection.resolveAddressedScope(&watch.AddressedScope{Account: tc.requested})
+
+			if tc.wantError != "" {
+				assert.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, scope.Account)
+		})
+	}
+}
+
 type typedWatcher struct{ stubWatcher }
 
 func (typedWatcher) LookupTyped(_ context.Context, repository string, number int, topicType watch.TopicType) (watch.WatchedTopic, error) {
@@ -82,16 +116,6 @@ func TestAWatcherThatNeedsTheTypeIsAskedWithIt(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, watch.TopicIssue, found.Type)
-}
-
-func TestAGitLabRepositoryCannotBeWatchedYet(t *testing.T) {
-	gitlab := agentAccount{account: forge.Account{ID: "gitlab:gitlab.com:jane-doe", Forge: forge.GitLab, BaseURL: "https://gitlab.com/api/v4"}}
-	connection := &agentConnection{watch: &agentWatch{accounts: func() []agentAccount { return []agentAccount{gitlab} }}}
-
-	for _, requested := range []forge.AccountID{"", gitlab.account.ID} {
-		_, err := connection.repositoryAccount("https://gitlab.com/octo-org/rocket", requested)
-		assert.ErrorContains(t, err, "GitHub account")
-	}
 }
 
 func TestAgentWatch_StatusOwnsNestedFailureSnapshots(t *testing.T) {

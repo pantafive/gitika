@@ -28,6 +28,8 @@ type RepositoryScope struct {
 	Repository    string          `json:"repository"`
 }
 
+var errRepositoryURL = errors.New("repository_url must be https://<GitHub host>/<owner>/<repository> or https://<GitLab host>/<project path>")
+
 var pathName = regexp.MustCompile(`^[\w.-]+$`)
 
 // isRepositoryName tells the name of an owner or a repository from what would lead a request elsewhere.
@@ -35,17 +37,35 @@ func isRepositoryName(name string) bool {
 	return pathName.MatchString(name) && name != "." && name != ".."
 }
 
+// ParseRepositoryScope reads a repository URL of any forge; On then holds it to the rules of the account's own.
 func ParseRepositoryScope(raw string) (RepositoryScope, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return RepositoryScope{}, fmt.Errorf("parsing repository URL: %w", err)
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(parts) != 2 || !isRepositoryName(parts[0]) || !isRepositoryName(parts[1]) {
-		return RepositoryScope{}, errors.New("repository_url must be https://<GitHub host>/<owner>/<repository>")
+	isProject := len(parts) == 2 || len(parts) > 2 && !slices.Contains(parts, "-")
+	for _, part := range parts {
+		isProject = isProject && isRepositoryName(part)
+	}
+	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !isProject {
+		return RepositoryScope{}, errRepositoryURL
 	}
 	u.Host, u.Path = strings.ToLower(u.Host), "/"+strings.ToLower(strings.Join(parts, "/"))
-	return RepositoryScope{RepositoryURL: u.String(), Repository: strings.TrimPrefix(u.Path, "/")}, nil
+	scope := RepositoryScope{RepositoryURL: u.String(), Repository: strings.TrimPrefix(u.Path, "/")}
+	if u.Host == "github.com" {
+		return scope.On("")
+	}
+	return scope, nil
+}
+
+// On is the scope read by an account. Only GitLab nests a project in groups.
+func (s RepositoryScope) On(account forge.AccountID) (RepositoryScope, error) {
+	if account.Forge() != forge.GitLab && strings.Count(s.Repository, "/") != 1 {
+		return RepositoryScope{}, errRepositoryURL
+	}
+	s.Account = account
+	return s, nil
 }
 
 // RepositoryMarks are the highest issue and pull request numbers already seen. The forge lists the two

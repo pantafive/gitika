@@ -54,8 +54,11 @@ func (c *agentConnection) resolveRepositoryScope(scope *watch.RepositoryScope) (
 	if err != nil {
 		return parsed, err
 	}
-	parsed.Account, err = c.repositoryAccount(parsed.RepositoryURL, scope.Account)
-	return parsed, err
+	account, err := c.repositoryAccount(parsed.RepositoryURL, scope.Account)
+	if err != nil {
+		return watch.RepositoryScope{}, err
+	}
+	return parsed.On(account)
 }
 
 func (w *agentWatch) refreshRepositories(ctx context.Context, scans []agentdelivery.RepositoryScan, publish bool) {
