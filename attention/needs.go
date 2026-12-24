@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/pantafive/gitika/conversation"
 	"github.com/pantafive/gitika/forge"
@@ -32,20 +33,28 @@ func NeedsYouCount(items []WorkItem) int {
 	return count
 }
 
-// Agents names, per subject, the client of a healthy coding agent session that watches it for the account.
+// Agents names, per subject, the client of a healthy coding agent session that watches it for the account. A watch
+// names the repository in lower case.
 type Agents map[inbox.SubjectRef]string
+
+// client takes the repository as the forge spells it.
+func (a Agents) client(ref inbox.SubjectRef) (string, bool) {
+	ref.Repository = strings.ToLower(ref.Repository)
+	client, watched := a[ref]
+	return client, watched
+}
 
 // Assign labels the cards a healthy agent session watches with its client.
 func (a Agents) Assign(items []WorkItem) {
 	for index := range items {
-		items[index].Agent = a[items[index].ref()]
+		items[index].Agent, _ = a.client(items[index].ref())
 	}
 }
 
 // Quiet leaves out the remarks on pull requests and issues an agent watches, which raise no banner while it does.
 func (a Agents) Quiet(arrivals []conversation.Arrival) []conversation.Arrival {
 	return slices.DeleteFunc(slices.Clone(arrivals), func(arrival conversation.Arrival) bool {
-		_, watched := a[arrival.Discussion.Ref()]
+		_, watched := a.client(arrival.Discussion.Ref())
 		return watched
 	})
 }
@@ -196,7 +205,7 @@ func (n *Needs) takes(key needKey) bool {
 	if _, done := n.announced[key]; done || n.held[key] {
 		return true
 	}
-	if _, watched := n.agents[key.subject]; watched && key.reason.CanBeHeld() {
+	if _, watched := n.agents.client(key.subject); watched && key.reason.CanBeHeld() {
 		n.held[key] = true
 		return true
 	}
@@ -278,7 +287,7 @@ func (n *Needs) keep(key needKey, previous, previousHeld, previousAssumed map[ne
 	if isKnown && (previousAssumed[key] || !n.hasObserved) {
 		n.assumed[key] = true
 	}
-	if _, watched := n.agents[key.subject]; watched && isKnown && key.reason.CanBeHeld() {
+	if _, watched := n.agents.client(key.subject); watched && isKnown && key.reason.CanBeHeld() {
 		n.held[key] = true
 		return
 	}

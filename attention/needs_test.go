@@ -357,6 +357,27 @@ func TestAgentsQuietRemarksOnWatchedPullRequests(t *testing.T) {
 	assert.Equal(t, 2, quiet[0].Discussion.Number)
 }
 
+func TestAgentsMatchARepositoryWhateverItsLetterCase(t *testing.T) {
+	work := []attention.Work{pull(1, func(w *attention.Work) { changes(w); w.Repository = "Octo-Org/Rocket" })}
+	ref := work[0].SubjectRef
+
+	items := []attention.WorkItem{{Repository: ref.Repository, Subject: ref.Subject, Number: ref.Number}}
+	watchedBy(1).Assign(items)
+	assert.Equal(t, "codex", items[0].Agent)
+
+	assert.Empty(t, watchedBy(1).Quiet([]conversation.Arrival{{Discussion: conversation.Discussion{Repository: ref.Repository, Subject: ref.Subject, Number: ref.Number}}}))
+
+	for name, first := range map[string][]attention.Work{"entering": nil, "there at the start": work} {
+		t.Run(name, func(t *testing.T) {
+			var needs attention.Needs
+			needs.Observe(jane, first, nil, watchedBy(1))
+			assert.Empty(t, needs.Observe(jane, work, nil, watchedBy(1)).Entries)
+			needs.Hold(nil)
+			assert.Len(t, needs.Observe(jane, work, nil, nil).Entries, 1, "the reason was held for the agent")
+		})
+	}
+}
+
 func TestNeedsAConflictNeverDeterminedIsNoDeparture(t *testing.T) {
 	unknown, clean, conflict := []attention.Work{pull(1, computing)}, []attention.Work{pull(1, settled)}, []attention.Work{pull(1, conflicting)}
 	for _, tc := range []struct {
