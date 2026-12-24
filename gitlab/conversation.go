@@ -21,9 +21,9 @@ const (
 	// GitLab has no search for what a person commented on or was mentioned in; the person's own comments and mention
 	// to-dos of this period stand in for it.
 	involvementPeriod = 90 * 24 * time.Hour
-	// GitLab refuses a query above 250 points of complexity; the state of a merge request costs 6 and its notes 60.
+	// GitLab refuses a query above 250 points of complexity; the state of a merge request costs 6 and its notes 61.
 	stateBatchSize     = 25
-	remarksBatchSize   = 4
+	remarksBatchSize   = 3
 	mergeRequestPrefix = "gid://gitlab/MergeRequest/"
 )
 

@@ -127,6 +127,47 @@ func TestReadAuthorLooksUpWhatLeftTheOpenOnesAndKeepsWhatWasClosed(t *testing.T)
 	}, states)
 }
 
+func TestReadAuthorNamesNoMoreThanAHundredNumbersAtOnce(t *testing.T) {
+	fake, watcher := newProjectForge(t)
+	fake.rest[mainTip] = branchJSON()
+	fake.pages = [][2]string{{"state: opened", pageJSON("")}}
+	var previous []watch.AuthorPullRequest
+	var first, second []string
+	for number := 1; number <= 101; number++ {
+		previous = append(previous, watch.AuthorPullRequest{ID: fmt.Sprintf("gid://gitlab/MergeRequest/%d", 100+number), Number: number, State: "open"})
+		if number <= 100 {
+			first = append(first, authoredJSON(number, "locked", nil))
+		} else {
+			second = append(second, authoredJSON(number, "locked", nil))
+		}
+	}
+	fake.pages = append(fake.pages, [2]string{`iids: ["1", `, pageJSON("", first...)}, [2]string{`iids: ["101"]`, pageJSON("", second...)})
+
+	read, err := watcher.ReadAuthor(t.Context(), samScope, previous, time.Time{})
+
+	require.NoError(t, err)
+	assert.Len(t, read.PullRequests, 101)
+}
+
+func TestReadAuthorReadsNoMoreClosedOnesThanAScanKeeps(t *testing.T) {
+	fake, watcher := newProjectForge(t)
+	fake.rest[mainTip] = branchJSON()
+	var closed []string
+	for number := 1000; number > 1000-watch.AuthorTerminalLimit-10; number-- {
+		closed = append(closed, authoredJSON(number, "merged", nil))
+		if number > 1000-watch.AuthorTerminalLimit {
+			fake.rest[fmt.Sprintf("%s/merge_requests/%d/resource_state_events", watchProject, number)] = string(list(changeJSON("stateEvents.merged", 7, 11)))
+		}
+	}
+	fake.pages = [][2]string{{"createdAfter", pageJSON("more", closed...)}, {"state: opened", pageJSON("")}}
+
+	read, err := watcher.ReadAuthor(t.Context(), samScope, nil, time.Date(2026, 10, 12, 8, 0, 0, 0, time.UTC))
+
+	require.NoError(t, err, "the state of an older one is not asked for")
+	require.Len(t, read.PullRequests, watch.AuthorTerminalLimit)
+	assert.Equal(t, 1000-watch.AuthorTerminalLimit+1, read.PullRequests[0].Number)
+}
+
 func TestReadAuthorTakesNoOlderChangeForTheLast(t *testing.T) {
 	fake, watcher := newProjectForge(t)
 	fake.rest[mainTip] = branchJSON()

@@ -48,13 +48,16 @@ func (w *Watcher) readNewest(
 		if err != nil {
 			return err
 		}
+		crossed := false
 		for _, node := range page.Nodes {
 			number, err := strconv.Atoi(node.IID)
 			if err != nil {
 				return err
 			}
+			// The list goes by the time of creation, which an import may set.
 			if number <= mark {
-				return nil
+				crossed = true
+				continue
 			}
 			author := node.Author.actor()
 			read.Threads = append(read.Threads, watch.RepositoryThread{
@@ -62,7 +65,7 @@ func (w *Watcher) readNewest(
 				Author: author, Own: strings.EqualFold(author.Login, w.client.account.Login), Draft: node.Draft, CreatedAt: node.CreatedAt, Confidential: node.Confidential,
 			})
 		}
-		if marks == nil || !page.PageInfo.HasNextPage {
+		if marks == nil || crossed || !page.PageInfo.HasNextPage {
 			return nil
 		}
 		cursor = page.PageInfo.EndCursor

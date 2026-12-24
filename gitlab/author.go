@@ -19,6 +19,9 @@ const authorFields = `id iid webUrl title state draft updatedAt author { usernam
   approved approvedBy(first: 1) { nodes { username } } reviewers(first: 20) { nodes { username mergeRequestInteraction { reviewState } } }
   notes(filter: ONLY_ACTIVITY, last: 100) { nodes { id url body createdAt system author { username bot } systemNoteMetadata { action } } }`
 
+// numberLimit is how many numbers GitLab lets one list name.
+const numberLimit = 100
+
 type authorMergeRequest struct {
 	ID, IID, WebURL, Title, State           string
 	Draft, Approved                         bool
@@ -135,33 +138,38 @@ func (s *authorScan) find(ctx context.Context, openedSince time.Time) error {
 			missing = append(missing, strconv.Quote(strconv.Itoa(one.Number)))
 		}
 	}
-	if len(missing) > 0 {
-		openCount := len(s.found)
-		if err := s.list(ctx, "iids: ["+strings.Join(missing, ", ")+"]", len(missing)); err != nil {
+	openCount := len(s.found)
+	for batch := range slices.Chunk(missing, numberLimit) {
+		if err := s.list(ctx, "iids: ["+strings.Join(batch, ", ")+"]", len(batch)); err != nil {
 			return err
 		}
-		if len(s.found) != openCount+len(missing) {
-			return errors.New("merge request inaccessible; coverage incomplete")
-		}
+	}
+	if len(s.found) != openCount+len(missing) {
+		return errors.New("merge request inaccessible; coverage incomplete")
 	}
 	if openedSince.IsZero() {
 		return nil
 	}
-	return s.list(ctx, fmt.Sprintf("%s, createdAfter: %q", author, openedSince.UTC().Format(time.RFC3339)), watch.AuthorMemberLimit)
+	return s.list(ctx, fmt.Sprintf("%s, createdAfter: %q", author, openedSince.UTC().Format(time.RFC3339)), watch.AuthorTerminalLimit)
 }
 
-// list adds the newest merge requests of the project a filter lets through, limit of them at most.
+// list adds the newest merge requests of the project a filter lets through and the scan has not found yet, limit of them
+// at most.
 func (s *authorScan) list(ctx context.Context, filter string, limit int) error {
 	list := threadList{project: s.scope.Repository, field: "mergeRequests", filter: filter + ", sort: CREATED_DESC", fields: authorFields, size: 20}
 	cursor := ""
-	for count := 0; count < limit; count += list.size {
+	for full := len(s.found) + limit; ; {
 		page, err := readThreads[authorMergeRequest](ctx, s.client, list, cursor)
 		if err != nil {
 			return err
 		}
 		for _, one := range page.Nodes {
-			if !s.hasFound(one.ID) {
-				s.found = append(s.found, one)
+			if s.hasFound(one.ID) {
+				continue
+			}
+			s.found = append(s.found, one)
+			if len(s.found) == full {
+				return nil
 			}
 		}
 		if !page.PageInfo.HasNextPage {
@@ -169,7 +177,6 @@ func (s *authorScan) list(ctx context.Context, filter string, limit int) error {
 		}
 		cursor = page.PageInfo.EndCursor
 	}
-	return nil
 }
 
 func (s *authorScan) fact(ctx context.Context, one authorMergeRequest) (watch.AuthorPullRequest, error) {

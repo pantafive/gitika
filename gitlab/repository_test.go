@@ -126,6 +126,21 @@ func TestReadRepositoryReadsDownToTheMarks(t *testing.T) {
 	assert.Len(t, fake.queries, 3)
 }
 
+func TestReadRepositoryFindsANewThreadListedAfterAnOldOne(t *testing.T) {
+	fake, watcher := newProjectForge(t)
+	fake.pages = [][2]string{
+		{"issues(", pageJSON("older", threadJSON("issue", 10, "sam-lee", "opened"), threadJSON("issue", 11, "sam-lee", "opened"))},
+		{"mergeRequests(", pageJSON("")},
+	}
+
+	read, err := watcher.ReadRepository(t.Context(), rocketScope, &watch.RepositoryMarks{Issue: 10})
+
+	require.NoError(t, err)
+	require.Len(t, read.Threads, 1)
+	assert.Equal(t, 11, read.Threads[0].Number)
+	assert.Len(t, fake.queries, 2)
+}
+
 func TestReadRepositoryTellsThatItStoppedBeforeTheMarks(t *testing.T) {
 	fake, watcher := newProjectForge(t)
 	fake.pages = [][2]string{
