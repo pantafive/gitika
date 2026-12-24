@@ -1,0 +1,814 @@
+{
+	"event": {
+		"id": 237,
+		"project_id": 1,
+		"action_name": "commented on",
+		"target_id": 213,
+		"target_iid": 213,
+		"target_type": "Note",
+		"author_id": 2,
+		"target_title": "Quiet",
+		"created_at": "2026-12-24T09:49:36.787Z",
+		"note": {
+			"id": 213,
+			"type": null,
+			"body": "Done.",
+			"author": {
+				"id": 2,
+				"username": "jane-doe",
+				"public_email": null,
+				"name": "Jane Doe",
+				"state": "active",
+				"locked": false,
+				"avatar_url": "https://www.gravatar.com/avatar/ad387543bf519117567aad53747fdc227d62eaaaee62ffcb0152594038fcc371?s=80&d=identicon",
+				"web_url": "https://gitlab.example.com/jane-doe"
+			},
+			"created_at": "2026-12-24T09:49:36.551Z",
+			"updated_at": "2026-12-24T09:49:36.551Z",
+			"system": false,
+			"noteable_id": 13,
+			"noteable_type": "MergeRequest",
+			"project_id": 1,
+			"resolvable": false,
+			"confidential": false,
+			"internal": false,
+			"imported": false,
+			"imported_from": "none",
+			"noteable_iid": 13,
+			"commands_changes": {}
+		},
+		"author": {
+			"id": 2,
+			"username": "jane-doe",
+			"public_email": null,
+			"name": "Jane Doe",
+			"state": "active",
+			"locked": false,
+			"avatar_url": "https://www.gravatar.com/avatar/ad387543bf519117567aad53747fdc227d62eaaaee62ffcb0152594038fcc371?s=80&d=identicon",
+			"web_url": "https://gitlab.example.com/jane-doe"
+		},
+		"imported": false,
+		"imported_from": "none",
+		"author_username": "jane-doe"
+	},
+	"involved": {
+		"pageInfo": {
+			"hasNextPage": false,
+			"endCursor": "eyJpZCI6IjEifQ"
+		},
+		"nodes": []
+	},
+	"mention": {
+		"createdAt": "2026-12-24T10:17:26Z",
+		"targetEntity": {
+			"id": "gid://gitlab/Issue/19",
+			"state": "opened"
+		}
+	},
+	"state": {
+		"id": "gid://gitlab/MergeRequest/13",
+		"state": "opened",
+		"headPipeline": null
+	},
+	"comment": {
+		"id": "gid://gitlab/Note/235",
+		"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/16#note_235",
+		"body": "before watching",
+		"createdAt": "2026-12-24T10:04:11Z",
+		"system": false,
+		"author": {
+			"username": "sam-lee",
+			"bot": false
+		},
+		"position": null,
+		"systemNoteMetadata": null,
+		"discussion": {
+			"id": "gid://gitlab/Discussion/6785ab8a844e7930401a050c365ed4bbf46d49c9",
+			"resolvable": false,
+			"resolved": false
+		},
+		"userPermissions": {
+			"resolveNote": true
+		}
+	},
+	"diffComment": {
+		"id": "gid://gitlab/DiffNote/5",
+		"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/1#note_5",
+		"body": "Rename this, please",
+		"createdAt": "2026-12-24T09:29:28Z",
+		"system": false,
+		"author": {
+			"username": "sam-lee",
+			"bot": false
+		},
+		"position": {
+			"filePath": "feat-gauge.go",
+			"newLine": 3,
+			"oldLine": null
+		},
+		"systemNoteMetadata": null,
+		"discussion": {
+			"id": "gid://gitlab/Discussion/462c28ae83acd5a3f83865fb718948927f1f19e2",
+			"resolvable": true,
+			"resolved": false
+		},
+		"userPermissions": {
+			"resolveNote": true
+		}
+	},
+	"requestedChanges": {
+		"id": "gid://gitlab/Note/242",
+		"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/16#note_242",
+		"body": "requested changes",
+		"createdAt": "2026-12-24T10:04:28Z",
+		"system": true,
+		"author": {
+			"username": "sam-lee",
+			"bot": false
+		},
+		"position": null,
+		"systemNoteMetadata": {
+			"action": "requested_changes"
+		},
+		"discussion": {
+			"id": "gid://gitlab/Discussion/e91936a5841e803f8320a8180dc76a9a6f2e0663",
+			"resolvable": false,
+			"resolved": false
+		},
+		"userPermissions": {
+			"resolveNote": true
+		}
+	},
+	"mergeRequestRemarks": {
+		"id": "gid://gitlab/MergeRequest/10",
+		"iid": "10",
+		"title": "Fix valve",
+		"webUrl": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/10",
+		"reference": "octo-org/launch/rocket!10",
+		"author": {
+			"username": "jane-doe",
+			"bot": false
+		},
+		"notes": {
+			"pageInfo": {
+				"hasNextPage": false,
+				"endCursor": "eyJjcmVhdGVkX2F0IjoiMjAyNi0xMi0yNCAwOTo1MToxOC43MDEwMzcwMDAgKzAwMDAiLCJpZCI6IjIxOSJ9"
+			},
+			"nodes": []
+		},
+		"headPipeline": {
+			"status": "SUCCESS"
+		}
+	},
+	"issueRemarks": {
+		"id": "gid://gitlab/Issue/19",
+		"iid": "19",
+		"title": "Fuel gauge drifts",
+		"webUrl": "https://gitlab.example.com/octo-org/launch/rocket/-/work_items/19",
+		"reference": "octo-org/launch/rocket#19",
+		"author": {
+			"username": "sam-lee",
+			"bot": false
+		},
+		"notes": {
+			"pageInfo": {
+				"hasNextPage": false,
+				"endCursor": "eyJjcmVhdGVkX2F0IjoiMjAyNi0xMi0yNCAxMDoxODowMi44NjAyMTUwMDAgKzAwMDAiLCJpZCI6IjI2OSJ9"
+			},
+			"nodes": []
+		}
+	},
+	"mergeRequestHead": {
+		"title": "Break the build",
+		"webUrl": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/5",
+		"state": "opened",
+		"updatedAt": "2026-12-24T09:35:22Z",
+		"author": {
+			"username": "jane-doe",
+			"bot": false
+		},
+		"notes": {
+			"nodes": [
+				{
+					"id": "gid://gitlab/Note/163"
+				}
+			]
+		},
+		"conflicts": false,
+		"diffHeadSha": "b116ea59b03804da661607a67b39454389f038b5",
+		"headPipeline": {
+			"id": "gid://gitlab/Ci::Pipeline/1",
+			"path": "/octo-org/launch/rocket/-/pipelines/1",
+			"status": "RUNNING",
+			"finishedAt": "2026-12-24T09:38:01Z",
+			"jobs": {
+				"nodes": [
+					{
+						"id": "gid://gitlab/GenericCommitStatus/3",
+						"name": "lint",
+						"finishedAt": "2026-12-24T09:38:01Z",
+						"webPath": "/octo-org/launch/rocket/-/jobs/3",
+						"allowFailure": false
+					}
+				]
+			}
+		}
+	},
+	"failedJob": {
+		"id": "gid://gitlab/GenericCommitStatus/3",
+		"name": "lint",
+		"finishedAt": "2026-12-24T09:38:01Z",
+		"webPath": "/octo-org/launch/rocket/-/jobs/3",
+		"allowFailure": false
+	},
+	"passedPipeline": {
+		"id": "gid://gitlab/Ci::Pipeline/9",
+		"path": "/octo-org/launch/rocket/-/pipelines/9",
+		"status": "SUCCESS",
+		"finishedAt": "2026-12-24T10:04:37Z",
+		"jobs": {
+			"nodes": []
+		}
+	},
+	"issueHead": {
+		"title": "Fuel gauge drifts",
+		"webUrl": "https://gitlab.example.com/octo-org/launch/rocket/-/work_items/19",
+		"state": "opened",
+		"updatedAt": "2026-12-24T10:17:27Z",
+		"author": {
+			"username": "sam-lee",
+			"bot": false
+		},
+		"notes": {
+			"nodes": [
+				{
+					"id": "gid://gitlab/Note/269"
+				}
+			]
+		},
+		"labels": {
+			"nodes": [
+				{
+					"title": "bug"
+				}
+			]
+		}
+	},
+	"notes": {
+		"comment": {
+			"id": "gid://gitlab/Note/237",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/16#note_237",
+			"body": "Why **this**?",
+			"createdAt": "2026-12-24T10:04:20Z",
+			"system": false,
+			"author": {
+				"username": "sam-lee",
+				"bot": false
+			},
+			"position": null,
+			"systemNoteMetadata": null
+		},
+		"inline comment": {
+			"id": "gid://gitlab/DiffNote/238",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/16#note_238",
+			"body": "Off by one",
+			"createdAt": "2026-12-24T10:04:21Z",
+			"system": false,
+			"author": {
+				"username": "sam-lee",
+				"bot": false
+			},
+			"position": {
+				"filePath": "w/49a21f.txt",
+				"newLine": 1,
+				"oldLine": null
+			},
+			"systemNoteMetadata": null
+		},
+		"ready": {
+			"id": "gid://gitlab/Note/239",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/16#note_239",
+			"body": "marked this merge request as **ready**",
+			"createdAt": "2026-12-24T10:04:23Z",
+			"system": true,
+			"author": {
+				"username": "jane-doe",
+				"bot": false
+			},
+			"position": null,
+			"systemNoteMetadata": {
+				"action": "title"
+			}
+		},
+		"draft": {
+			"id": "gid://gitlab/Note/264",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/16#note_264",
+			"body": "marked this merge request as **draft**",
+			"createdAt": "2026-12-24T10:18:01Z",
+			"system": true,
+			"author": {
+				"username": "jane-doe",
+				"bot": false
+			},
+			"position": null,
+			"systemNoteMetadata": {
+				"action": "title"
+			}
+		},
+		"review requested": {
+			"id": "gid://gitlab/Note/240",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/16#note_240",
+			"body": "requested review from @sam-lee",
+			"createdAt": "2026-12-24T10:04:25Z",
+			"system": true,
+			"author": {
+				"username": "jane-doe",
+				"bot": false
+			},
+			"position": null,
+			"systemNoteMetadata": {
+				"action": "reviewer"
+			}
+		},
+		"review request removed": {
+			"id": "gid://gitlab/Note/259",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/16#note_259",
+			"body": "removed review request for @sam-lee",
+			"createdAt": "2026-12-24T10:18:00Z",
+			"system": true,
+			"author": {
+				"username": "jane-doe",
+				"bot": false
+			},
+			"position": null,
+			"systemNoteMetadata": {
+				"action": "reviewer"
+			}
+		},
+		"approved": {
+			"id": "gid://gitlab/Note/241",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/16#note_241",
+			"body": "approved this merge request",
+			"createdAt": "2026-12-24T10:04:27Z",
+			"system": true,
+			"author": {
+				"username": "sam-lee",
+				"bot": false
+			},
+			"position": null,
+			"systemNoteMetadata": {
+				"action": "approved"
+			}
+		},
+		"unapproved": {
+			"id": "gid://gitlab/Note/262",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/16#note_262",
+			"body": "unapproved this merge request",
+			"createdAt": "2026-12-24T10:18:01Z",
+			"system": true,
+			"author": {
+				"username": "sam-lee",
+				"bot": false
+			},
+			"position": null,
+			"systemNoteMetadata": {
+				"action": "unapproved"
+			}
+		},
+		"requested changes": {
+			"id": "gid://gitlab/Note/242",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/16#note_242",
+			"body": "requested changes",
+			"createdAt": "2026-12-24T10:04:28Z",
+			"system": true,
+			"author": {
+				"username": "sam-lee",
+				"bot": false
+			},
+			"position": null,
+			"systemNoteMetadata": {
+				"action": "requested_changes"
+			}
+		},
+		"commits": {
+			"id": "gid://gitlab/Note/243",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/16#note_243",
+			"body": "added 1 commit\n\n<ul><li>756b625a28ec8ba650bceb6252c88b62a92fe9ac - fix valve again</li></ul>\n\n[Compare with previous version](/octo-org/launch/rocket/-/merge_requests/16/diffs?diff_id=58&start_sha=364f8198310e8c2fbfdb494a62cdcdd753d9daa6)",
+			"createdAt": "2026-12-24T10:04:30Z",
+			"system": true,
+			"author": {
+				"username": "jane-doe",
+				"bot": false
+			},
+			"position": null,
+			"systemNoteMetadata": {
+				"action": "commit"
+			}
+		},
+		"mentioned in a merge request": {
+			"id": "gid://gitlab/Note/272",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/16#note_272",
+			"body": "mentioned in merge request !7",
+			"createdAt": "2026-12-24T10:18:28Z",
+			"system": true,
+			"author": {
+				"username": "sam-lee",
+				"bot": false
+			},
+			"position": null,
+			"systemNoteMetadata": {
+				"action": "cross_reference"
+			}
+		},
+		"assigned": {
+			"id": "gid://gitlab/Note/257",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/work_items/19#note_257",
+			"body": "assigned to @jane-doe",
+			"createdAt": "2026-12-24T10:17:27Z",
+			"system": true,
+			"author": {
+				"username": "jane-doe",
+				"bot": false
+			},
+			"position": null,
+			"systemNoteMetadata": {
+				"action": "assignee"
+			}
+		},
+		"unassigned": {
+			"id": "gid://gitlab/Note/258",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/work_items/19#note_258",
+			"body": "unassigned @jane-doe",
+			"createdAt": "2026-12-24T10:17:27Z",
+			"system": true,
+			"author": {
+				"username": "jane-doe",
+				"bot": false
+			},
+			"position": null,
+			"systemNoteMetadata": {
+				"action": "assignee"
+			}
+		},
+		"mentioned in a commit": {
+			"id": "gid://gitlab/Note/269",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/work_items/19#note_269",
+			"body": "mentioned in commit f7def0482658a3f58ca006361b4294432b52f05a",
+			"createdAt": "2026-12-24T10:18:02Z",
+			"system": true,
+			"author": {
+				"username": "jane-doe",
+				"bot": false
+			},
+			"position": null,
+			"systemNoteMetadata": {
+				"action": "cross_reference"
+			}
+		}
+	},
+	"stateEvents": {
+		"closed": {
+			"id": 24,
+			"user": {
+				"id": 2,
+				"username": "jane-doe",
+				"public_email": null,
+				"name": "Jane Doe",
+				"state": "active",
+				"locked": false,
+				"avatar_url": "https://www.gravatar.com/avatar/ad387543bf519117567aad53747fdc227d62eaaaee62ffcb0152594038fcc371?s=80&d=identicon",
+				"web_url": "https://gitlab.example.com/jane-doe"
+			},
+			"created_at": "2026-12-24T10:04:59.370Z",
+			"resource_type": "MergeRequest",
+			"resource_id": 16,
+			"source_commit": null,
+			"source_merge_request_id": null,
+			"state": "closed"
+		},
+		"reopened": {
+			"id": 25,
+			"user": {
+				"id": 2,
+				"username": "jane-doe",
+				"public_email": null,
+				"name": "Jane Doe",
+				"state": "active",
+				"locked": false,
+				"avatar_url": "https://www.gravatar.com/avatar/ad387543bf519117567aad53747fdc227d62eaaaee62ffcb0152594038fcc371?s=80&d=identicon",
+				"web_url": "https://gitlab.example.com/jane-doe"
+			},
+			"created_at": "2026-12-24T10:04:59.562Z",
+			"resource_type": "MergeRequest",
+			"resource_id": 16,
+			"source_commit": null,
+			"source_merge_request_id": null,
+			"state": "reopened"
+		},
+		"merged": {
+			"id": 27,
+			"user": {
+				"id": 2,
+				"username": "jane-doe",
+				"public_email": null,
+				"name": "Jane Doe",
+				"state": "active",
+				"locked": false,
+				"avatar_url": "https://www.gravatar.com/avatar/ad387543bf519117567aad53747fdc227d62eaaaee62ffcb0152594038fcc371?s=80&d=identicon",
+				"web_url": "https://gitlab.example.com/jane-doe"
+			},
+			"created_at": "2026-12-24T10:12:26.383Z",
+			"resource_type": "MergeRequest",
+			"resource_id": 18,
+			"source_commit": null,
+			"source_merge_request_id": null,
+			"state": "merged"
+		}
+	},
+	"labelEvents": {
+		"add": {
+			"id": 17,
+			"user": {
+				"id": 2,
+				"username": "jane-doe",
+				"public_email": null,
+				"name": "Jane Doe",
+				"state": "active",
+				"locked": false,
+				"avatar_url": "https://www.gravatar.com/avatar/ad387543bf519117567aad53747fdc227d62eaaaee62ffcb0152594038fcc371?s=80&d=identicon",
+				"web_url": "https://gitlab.example.com/jane-doe"
+			},
+			"created_at": "2026-12-24T10:17:26.752Z",
+			"resource_type": "Issue",
+			"resource_id": 19,
+			"label": {
+				"id": 1,
+				"name": "bug",
+				"description": null,
+				"text_color": "#FFFFFF",
+				"description_html": "",
+				"color": "#6699cc",
+				"archived": false
+			},
+			"action": "add"
+		},
+		"remove": {
+			"id": 19,
+			"user": {
+				"id": 2,
+				"username": "jane-doe",
+				"public_email": null,
+				"name": "Jane Doe",
+				"state": "active",
+				"locked": false,
+				"avatar_url": "https://www.gravatar.com/avatar/ad387543bf519117567aad53747fdc227d62eaaaee62ffcb0152594038fcc371?s=80&d=identicon",
+				"web_url": "https://gitlab.example.com/jane-doe"
+			},
+			"created_at": "2026-12-24T10:17:26.864Z",
+			"resource_type": "Issue",
+			"resource_id": 19,
+			"label": {
+				"id": 1,
+				"name": "bug",
+				"description": null,
+				"text_color": "#FFFFFF",
+				"description_html": "",
+				"color": "#6699cc",
+				"archived": false
+			},
+			"action": "remove"
+		},
+		"deleted": {
+			"id": 18,
+			"user": {
+				"id": 2,
+				"username": "jane-doe",
+				"public_email": null,
+				"name": "Jane Doe",
+				"state": "active",
+				"locked": false,
+				"avatar_url": "https://www.gravatar.com/avatar/ad387543bf519117567aad53747fdc227d62eaaaee62ffcb0152594038fcc371?s=80&d=identicon",
+				"web_url": "https://gitlab.example.com/jane-doe"
+			},
+			"created_at": "2026-12-24T10:17:26.752Z",
+			"resource_type": "Issue",
+			"resource_id": 19,
+			"label": null,
+			"action": "add"
+		}
+	},
+	"closedIssue": {
+		"id": 15,
+		"iid": 15,
+		"project_id": 1,
+		"title": "Valve leaks",
+		"description": null,
+		"state": "opened",
+		"created_at": "2026-12-24T10:04:09.423Z",
+		"updated_at": "2026-12-24T10:04:48.289Z",
+		"closed_at": null,
+		"closed_by": null,
+		"labels": [],
+		"milestone": null,
+		"assignees": [
+			{
+				"id": 2,
+				"username": "jane-doe",
+				"public_email": null,
+				"name": "Jane Doe",
+				"state": "active",
+				"locked": false,
+				"avatar_url": "https://www.gravatar.com/avatar/ad387543bf519117567aad53747fdc227d62eaaaee62ffcb0152594038fcc371?s=80&d=identicon",
+				"web_url": "https://gitlab.example.com/jane-doe"
+			}
+		],
+		"author": {
+			"id": 2,
+			"username": "jane-doe",
+			"public_email": null,
+			"name": "Jane Doe",
+			"state": "active",
+			"locked": false,
+			"avatar_url": "https://www.gravatar.com/avatar/ad387543bf519117567aad53747fdc227d62eaaaee62ffcb0152594038fcc371?s=80&d=identicon",
+			"web_url": "https://gitlab.example.com/jane-doe"
+		},
+		"type": "ISSUE",
+		"assignee": {
+			"id": 2,
+			"username": "jane-doe",
+			"public_email": null,
+			"name": "Jane Doe",
+			"state": "active",
+			"locked": false,
+			"avatar_url": "https://www.gravatar.com/avatar/ad387543bf519117567aad53747fdc227d62eaaaee62ffcb0152594038fcc371?s=80&d=identicon",
+			"web_url": "https://gitlab.example.com/jane-doe"
+		},
+		"user_notes_count": 0,
+		"merge_requests_count": 1,
+		"upvotes": 0,
+		"downvotes": 0,
+		"start_date": null,
+		"due_date": null,
+		"confidential": false,
+		"discussion_locked": null,
+		"issue_type": "issue",
+		"web_url": "https://gitlab.example.com/octo-org/launch/rocket/-/work_items/15",
+		"time_stats": {
+			"time_estimate": 0,
+			"total_time_spent": 0,
+			"human_time_estimate": null,
+			"human_total_time_spent": null
+		},
+		"task_completion_status": {
+			"count": 0,
+			"completed_count": 0
+		}
+	},
+	"issue": {
+		"id": "gid://gitlab/Issue/19",
+		"iid": "19",
+		"webUrl": "https://gitlab.example.com/octo-org/launch/rocket/-/work_items/19",
+		"title": "Fuel gauge drifts",
+		"description": "@jane-doe look",
+		"state": "opened",
+		"createdAt": "2026-12-24T10:17:26Z",
+		"author": {
+			"username": "sam-lee",
+			"bot": false
+		}
+	},
+	"mergeRequest": {
+		"id": "gid://gitlab/MergeRequest/18",
+		"iid": "18",
+		"webUrl": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/18",
+		"title": "Asks for a review",
+		"description": null,
+		"state": "merged",
+		"createdAt": "2026-12-24T10:11:47Z",
+		"author": {
+			"username": "sam-lee",
+			"bot": false
+		},
+		"draft": false
+	},
+	"reviewer": {
+		"username": "jane-doe",
+		"mergeRequestInteraction": {
+			"reviewState": "APPROVED"
+		}
+	},
+	"authoredFacts": {
+		"id": "gid://gitlab/MergeRequest/2",
+		"iid": "2",
+		"webUrl": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/2",
+		"title": "Tune the valve",
+		"state": "opened",
+		"draft": false,
+		"updatedAt": "2026-12-24T09:57:53Z",
+		"author": {
+			"username": "sam-lee",
+			"bot": false
+		},
+		"sourceBranch": "feat/valve",
+		"sourceBranchExists": true,
+		"sourceProject": {
+			"fullPath": "octo-org/launch/rocket"
+		},
+		"targetBranch": "main",
+		"targetBranchExists": true,
+		"targetProject": {
+			"fullPath": "octo-org/launch/rocket"
+		},
+		"diffHeadSha": "30af1f3cff4aa90f548d001ff44a8be32b9c76e3",
+		"approved": true,
+		"approvedBy": {
+			"nodes": [
+				{
+					"username": "jane-doe"
+				}
+			]
+		},
+		"reviewers": {
+			"nodes": [
+				{
+					"username": "jane-doe",
+					"mergeRequestInteraction": {
+						"reviewState": "APPROVED"
+					}
+				}
+			]
+		},
+		"notes": {
+			"nodes": []
+		}
+	},
+	"page": {
+		"nodes": [],
+		"pageInfo": {
+			"hasNextPage": false,
+			"endCursor": "eyJjcmVhdGVkX2F0IjoiMjAyNi0xMi0yNCAwOToyOToyOS4xNDQ3MTMwMDAgKzAwMDAiLCJpZCI6IjIifQ"
+		}
+	},
+	"branch": {
+		"name": "main",
+		"commit": {
+			"id": "f7def0482658a3f58ca006361b4294432b52f05a",
+			"short_id": "f7def048",
+			"created_at": "2026-12-24T10:18:01.000+00:00",
+			"parent_ids": [
+				"1ff1cec7ffda1a6d7438b5eafbc22bc93b1a6e12"
+			],
+			"title": "tune the gauge, see #19",
+			"message": "tune the gauge, see #19",
+			"author_name": "Jane Doe",
+			"author_email": "jane-doe@example.com",
+			"authored_date": "2026-12-24T10:18:01.000+00:00",
+			"committer_name": "Jane Doe",
+			"committer_email": "jane-doe@example.com",
+			"committed_date": "2026-12-24T10:18:01.000+00:00",
+			"trailers": {},
+			"extended_trailers": {},
+			"web_url": "https://gitlab.example.com/octo-org/launch/rocket/-/commit/f7def0482658a3f58ca006361b4294432b52f05a"
+		},
+		"merged": false,
+		"protected": true,
+		"developers_can_push": false,
+		"developers_can_merge": false,
+		"can_push": true,
+		"default": true,
+		"web_url": "https://gitlab.example.com/octo-org/launch/rocket/-/tree/main"
+	},
+	"resolved": {
+		"data": {
+			"discussionToggleResolve": {
+				"errors": []
+			}
+		}
+	},
+	"resolveRefused": {
+		"errors": [
+			{
+				"message": "The resource that you are attempting to access does not exist or you don't have permission to perform this action",
+				"locations": [
+					{
+						"line": 1,
+						"column": 12
+					}
+				],
+				"path": [
+					"discussionToggleResolve"
+				]
+			}
+		],
+		"data": {
+			"discussionToggleResolve": null
+		}
+	},
+	"tooComplex": {
+		"errors": [
+			{
+				"message": "Query has complexity of 500, which exceeds max complexity of 250"
+			}
+		]
+	}
+}

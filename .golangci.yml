@@ -61,6 +61,10 @@ linters:
         - name: unused-parameter
         - name: var-declaration
         - name: var-naming
+    misspell:
+      ignore-rules:
+        # GitLab names fields so, and a hook that corrects the word breaks reading them.
+        - noteable
     nolintlint:
       require-explanation: true
       require-specific: true

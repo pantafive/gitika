@@ -3,6 +3,7 @@ package gitlab_test
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -18,15 +19,11 @@ import (
 	"github.com/pantafive/gitika/inbox"
 )
 
-const (
-	noSubjects = `{"data":{"currentUser":{"found":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}`
-	noNotes    = `{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}`
-)
-
 // conversationForge answers a query by the first text it contains, and no involvement where none matches.
 type conversationForge struct {
 	events  string
 	answers []conversationAnswer
+	asked   []string
 }
 
 type conversationAnswer struct{ query, body string }
@@ -43,36 +40,51 @@ func (f *conversationForge) client(t *testing.T) *gitlab.Client {
 			if !assert.NoError(t, err) {
 				return
 			}
+			f.asked = append(f.asked, string(sent))
 			for _, answer := range f.answers {
 				if strings.Contains(string(sent), answer.query) {
 					writeBody(t, w, answer.body)
 					return
 				}
 			}
-			writeBody(t, w, noSubjects)
+			writeBody(t, w, found())
 		},
 	})
 }
 
-func found(nodes string) string {
-	return `{"data":{"currentUser":{"found":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[` + nodes + `]}}}}`
+func found(nodes ...string) string {
+	return `{"data":{"currentUser":{"found":` + recorded("involved", changes{"nodes": list(nodes...)}) + `}}}`
 }
 
-const valveSubject = `{"id":"gid://gitlab/MergeRequest/31","state":"opened"}`
-
-func valve(notes string) string {
-	return `{"data":{"s0":{"id":"gid://gitlab/MergeRequest/31","iid":"12","title":"Tune fuel valve timings",
-		"webUrl":"https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/12","reference":"octo-org/launch/rocket!12",
-		"author":{"username":"jane-doe","bot":false},"headPipeline":{"status":"FAILED"},"notes":` + notes + `}}}`
+func subjectState(id, state string) string {
+	return recorded("state", changes{"id": id, "state": state})
 }
 
-func noteJSON(id, body, createdAt, discussion string) string {
-	return `{"id":"gid://gitlab/Note/` + id + `","url":"https://gitlab.example.com/n/` + id + `","body":"` + body + `","createdAt":"` + createdAt +
-		`","author":{"username":"sam-lee","bot":false},"position":null,"discussion":` + discussion + `,"userPermissions":{"resolveNote":true}}`
+var valveSubject = subjectState("gid://gitlab/MergeRequest/31", "opened")
+
+func valve(notes ...string) string {
+	return valvePage("", notes...)
 }
 
-func notes(nodes ...string) string {
-	return `{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[` + strings.Join(nodes, ",") + `]}`
+func valvePage(next string, notes ...string) string {
+	return `{"data":{"s0":` + recorded("mergeRequestRemarks", changes{
+		"id": "gid://gitlab/MergeRequest/31", "iid": "12", "title": "Tune fuel valve timings", "reference": "octo-org/launch/rocket!12",
+		"webUrl": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/12", "headPipeline.status": "FAILED",
+		"notes.nodes": list(notes...), "notes.pageInfo.hasNextPage": next != "", "notes.pageInfo.endCursor": next,
+	}) + `}}`
+}
+
+func noteJSON(example, class, id, body string, minute int, more changes) string {
+	all := changes{
+		"id": "gid://gitlab/" + class + "/" + id, "url": "https://gitlab.example.com/n/" + id, "body": body,
+		"createdAt": time.Date(2026, 10, 12, 9, minute, 0, 0, time.UTC),
+	}
+	maps.Copy(all, more)
+	return recorded(example, all)
+}
+
+func threadOf(discussion string, isResolved bool) changes {
+	return changes{"discussion.id": "gid://gitlab/Discussion/" + discussion, "discussion.resolvable": true, "discussion.resolved": isResolved}
 }
 
 func remark(id, body string, minute int) conversation.Remark {
@@ -83,18 +95,17 @@ func remark(id, body string, minute int) conversation.Remark {
 }
 
 func TestConversationsSplitThreadsFromCommentsAndLeaveOutResolvedThreads(t *testing.T) {
-	diffNote := strings.Replace(
-		noteJSON("1", "Rename this", "2026-10-12T09:01:00Z", `{"id":"gid://gitlab/Discussion/a","resolvable":true,"resolved":false}`),
-		`"position":null`, `"position":{"filePath":"valve.go","newLine":null,"oldLine":7}`, 1,
-	)
+	inline := threadOf("a", false)
+	inline["position.filePath"], inline["position.newLine"], inline["position.oldLine"] = "valve.go", nil, 7
 	fake := &conversationForge{answers: []conversationAnswer{
 		{"authoredMergeRequests", found(valveSubject)},
-		{"notes(", valve(notes(
-			noteJSON("4", "To what?", "2026-10-12T09:04:00Z", `{"id":"gid://gitlab/Discussion/a","resolvable":true,"resolved":false}`),
-			diffNote,
-			noteJSON("2", "Typo", "2026-10-12T09:02:00Z", `{"id":"gid://gitlab/Discussion/b","resolvable":true,"resolved":true}`),
-			noteJSON("3", "Offline too?", "2026-10-12T09:03:00Z", `{"id":"gid://gitlab/Discussion/c","resolvable":false,"resolved":false}`),
-		))},
+		{"notes(", valve(
+			noteJSON("comment", "DiffNote", "4", "To what?", 4, threadOf("a", false)),
+			noteJSON("diffComment", "DiffNote", "1", "Rename this", 1, inline),
+			noteJSON("comment", "DiscussionNote", "2", "Typo", 2, threadOf("b", true)),
+			noteJSON("comment", "Note", "3", "Offline too?", 3, nil),
+			recorded("notes.approved", nil),
+		)},
 	}}
 
 	conversations, err := fake.client(t).Conversations(context.Background())
@@ -115,10 +126,11 @@ func TestConversationsSplitThreadsFromCommentsAndLeaveOutResolvedThreads(t *test
 
 func TestAThreadOfAnIssueCountsAmongItsComments(t *testing.T) {
 	fake := &conversationForge{answers: []conversationAnswer{
-		{"todos(", found(`{"createdAt":"` + time.Now().Format(time.RFC3339) + `","targetEntity":{"id":"gid://gitlab/Issue/9","state":"opened"}}`)},
-		{"issue(id:", `{"data":{"s0":{"id":"gid://gitlab/Issue/9","iid":"5","title":"Fuel gauge drifts","webUrl":"https://gitlab.example.com/i/5",
-			"reference":"octo-org/rocket#5","author":{"username":"sam-lee"},"notes":` + notes(
-			noteJSON("1", "@jane-doe look", "2026-10-12T09:01:00Z", `{"id":"gid://gitlab/Discussion/a","resolvable":true,"resolved":false}`)) + `}}}`},
+		{"todos(", found(recorded("mention", changes{"createdAt": time.Now(), "targetEntity.id": "gid://gitlab/Issue/9"}))},
+		{"issue(id:", `{"data":{"s0":` + recorded("issueRemarks", changes{
+			"iid": "5", "title": "Fuel gauge drifts", "webUrl": "https://gitlab.example.com/i/5", "reference": "octo-org/rocket#5",
+			"notes.nodes": list(noteJSON("comment", "DiscussionNote", "1", "@jane-doe look", 1, threadOf("a", false))),
+		}) + `}}`},
 	}}
 
 	conversations, err := fake.client(t).Conversations(context.Background())
@@ -131,29 +143,69 @@ func TestAThreadOfAnIssueCountsAmongItsComments(t *testing.T) {
 	}}, conversations)
 }
 
-func TestConversationsFindOpenMergeRequestsTheViewerCommentedOn(t *testing.T) {
+func commentedOn(id int, kind string) string {
+	return recorded("event", changes{"note.noteable_id": id, "note.noteable_type": kind})
+}
+
+func TestConversationsFollowTheOpenMergeRequestsTheViewerCommentedOn(t *testing.T) {
+	merged, locked := subjectState("gid://gitlab/MergeRequest/32", "merged"), subjectState("gid://gitlab/MergeRequest/33", "locked")
 	fake := &conversationForge{
-		events: `{"note":{"notable_id":31,"notable_type":"MergeRequest"}},{"note":{"notable_id":32,"notable_type":"MergeRequest"}},{"note":{"notable_id":9,"notable_type":"Issue"}}`,
+		events: commentedOn(31, "MergeRequest") + "," + commentedOn(32, "MergeRequest") + "," + commentedOn(33, "MergeRequest") + "," + commentedOn(9, "Issue"),
 		answers: []conversationAnswer{
-			{"notes(", valve(noNotes)},
-			{"mergeRequest(id:", `{"data":{"s0":` + valveSubject + `,"s1":{"id":"gid://gitlab/MergeRequest/32","state":"merged"}}}`},
+			{"notes(", valve()},
+			{"mergeRequest(id:", `{"data":{"s0":` + valveSubject + `,"s1":` + merged + `,"s2":` + locked + `,"s3":null}}`},
 		},
 	}
+	client := fake.client(t)
+
+	conversations, err := client.Conversations(context.Background())
+	require.NoError(t, err)
+	require.Len(t, conversations, 1)
+	assert.Equal(t, 12, conversations[0].Number)
+	assert.Contains(t, fake.asked[len(fake.asked)-1], "MergeRequest/33", "a merge request is locked while it merges, which may fail")
+
+	fake.events, fake.asked = "", nil
+	_, err = client.Conversations(context.Background())
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(fake.asked, "\n"), "MergeRequest/31")
+	assert.NotContains(t, strings.Join(fake.asked, "\n"), "MergeRequest/32", "a merged one is asked about once")
+}
+
+func TestARequestForChangesIsAComment(t *testing.T) {
+	fake := &conversationForge{answers: []conversationAnswer{
+		{"authoredMergeRequests", found(valveSubject)},
+		{"notes(", valve(noteJSON("requestedChanges", "Note", "1", "requested changes", 1, nil))},
+	}}
 
 	conversations, err := fake.client(t).Conversations(context.Background())
 
 	require.NoError(t, err)
 	require.Len(t, conversations, 1)
-	assert.Equal(t, 12, conversations[0].Number)
+	requested := remark("1", "requested changes", 1)
+	requested.Event, requested.RequestsChanges = inbox.EventReviewed, true
+	assert.Equal(t, []conversation.Remark{requested}, conversations[0].Comments)
+}
+
+func TestARemarkKeepsItsIDWhenAReplyMakesItAThread(t *testing.T) {
+	read := func(note string) conversation.Conversation {
+		fake := &conversationForge{answers: []conversationAnswer{{"authoredMergeRequests", found(valveSubject)}, {"notes(", valve(note)}}}
+		conversations, err := fake.client(t).Conversations(context.Background())
+		require.NoError(t, err)
+		require.Len(t, conversations, 1)
+		return conversations[0]
+	}
+
+	comment := read(noteJSON("comment", "Note", "255", "Shall we ship it?", 1, nil))
+	thread := read(noteJSON("comment", "DiscussionNote", "255", "Shall we ship it?", 1, threadOf("a", false)))
+
+	assert.Equal(t, comment.Comments, thread.Threads[0].Comments)
 }
 
 func TestConversationsReadEveryPageOfComments(t *testing.T) {
-	plain := `{"id":"gid://gitlab/Discussion/c","resolvable":false,"resolved":false}`
 	fake := &conversationForge{answers: []conversationAnswer{
 		{"authoredMergeRequests", found(valveSubject)},
-		{"second-page", valve(notes(noteJSON("2", "Two", "2026-10-12T09:02:00Z", plain)))},
-		{"notes(", valve(strings.Replace(notes(noteJSON("1", "One", "2026-10-12T09:01:00Z", plain)),
-			`"hasNextPage":false,"endCursor":null`, `"hasNextPage":true,"endCursor":"second-page"`, 1))},
+		{"second-page", valve(noteJSON("comment", "Note", "2", "Two", 2, nil))},
+		{"notes(", valvePage("second-page", noteJSON("comment", "Note", "1", "One", 1, nil))},
 	}}
 
 	conversations, err := fake.client(t).Conversations(context.Background())
@@ -163,10 +215,22 @@ func TestConversationsReadEveryPageOfComments(t *testing.T) {
 	assert.Equal(t, []conversation.Remark{remark("1", "One", 1), remark("2", "Two", 2)}, conversations[0].Comments)
 }
 
+func TestConversationsFailWhenALaterPageOfCommentsIsGone(t *testing.T) {
+	fake := &conversationForge{answers: []conversationAnswer{
+		{"authoredMergeRequests", found(valveSubject)},
+		{"second-page", `{"data":{"s0":null}}`},
+		{"notes(", valvePage("second-page", noteJSON("comment", "Note", "1", "Shall we?", 1, nil))},
+	}}
+
+	_, err := fake.client(t).Conversations(context.Background())
+
+	assert.ErrorContains(t, err, "octo-org/launch/rocket!12 went away")
+}
+
 func TestConversationsFailWholeWhenGitLabRefusesAQuery(t *testing.T) {
 	fake := &conversationForge{answers: []conversationAnswer{
 		{"authoredMergeRequests", found(valveSubject)},
-		{"notes(", `{"data":{"s0":null},"errors":[{"message":"Query has complexity of 300, which exceeds max complexity of 250"}]}`},
+		{"notes(", recorded("tooComplex", nil)},
 	}}
 
 	_, err := fake.client(t).Conversations(context.Background())
@@ -175,15 +239,16 @@ func TestConversationsFailWholeWhenGitLabRefusesAQuery(t *testing.T) {
 }
 
 func TestResolveThreadResolvesTheDiscussion(t *testing.T) {
-	fake := &conversationForge{answers: []conversationAnswer{{"gid://gitlab/Discussion/a", `{"data":{"discussionToggleResolve":{"errors":[]}}}`}}}
+	fake := &conversationForge{answers: []conversationAnswer{{"gid://gitlab/Discussion/a", recorded("resolved", nil)}}}
 
 	assert.NoError(t, fake.client(t).ResolveThread(context.Background(), "gid://gitlab/Discussion/a"))
 }
 
 func TestResolveThreadRepeatsWhyGitLabRefused(t *testing.T) {
+	const why = "The resource that you are attempting to access does not exist or you don't have permission to perform this action"
 	for name, body := range map[string]string{
-		"mutation error": `{"data":{"discussionToggleResolve":{"errors":["You do not have permission"]}}}`,
-		"query error":    `{"data":{"discussionToggleResolve":null},"errors":[{"message":"You do not have permission"}]}`,
+		"mutation error": recorded("resolved", changes{"data.discussionToggleResolve.errors": []string{why}}),
+		"query error":    recorded("resolveRefused", nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := &conversationForge{answers: []conversationAnswer{{"discussionToggleResolve", body}}}
@@ -192,7 +257,7 @@ func TestResolveThreadRepeatsWhyGitLabRefused(t *testing.T) {
 
 			var refusal *forge.RefusalError
 			require.ErrorAs(t, err, &refusal)
-			assert.Equal(t, "You do not have permission", refusal.Message)
+			assert.Equal(t, why, refusal.Message)
 		})
 	}
 }

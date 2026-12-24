@@ -2,7 +2,8 @@ package gitlab_test
 
 import (
 	"fmt"
-	"strings"
+	"maps"
+	"strconv"
 	"testing"
 	"time"
 
@@ -17,40 +18,51 @@ const mainTip = watchProject + "/repository/branches/release%2F1"
 
 var samScope = watch.AuthorScope{Account: watchAccount, Repository: "octo-org/launch/rocket", Author: "sam-lee"}
 
-func authoredJSON(number int, state, more string, notes ...string) string {
-	return fmt.Sprintf(`{"id":"gid://gitlab/MergeRequest/%d","iid":"%d","webUrl":"https://gitlab.example.com/mr/%d","title":"Tune valve","state":%q,"draft":false,
-		"updatedAt":"2026-10-12T09:00:00Z","author":{"username":"sam-lee","bot":false},"sourceBranch":"tune","sourceBranchExists":true,"sourceProject":null,
-		"targetBranch":"release/1","targetBranchExists":true,"targetProject":{"fullPath":"octo-org/launch/rocket"},"diffHeadSha":"c0ffee"%s,"notes":{"nodes":[%s]}}`,
-		100+number, number, number, state, more, strings.Join(notes, ","))
+func authoredJSON(number int, state string, more changes) string {
+	all := changes{
+		"id": fmt.Sprintf("gid://gitlab/MergeRequest/%d", 100+number), "iid": strconv.Itoa(number), "webUrl": fmt.Sprintf("https://gitlab.example.com/mr/%d", number),
+		"title": "Tune valve", "state": state, "updatedAt": at(0), "sourceBranch": "tune", "sourceProject": nil, "targetBranch": "release/1", "diffHeadSha": "c0ffee",
+		"approvedBy.nodes": list(), "reviewers.nodes": list(),
+	}
+	maps.Copy(all, more)
+	return recorded("authoredFacts", all)
+}
+
+func reviewerJSON(login, state string) string {
+	return recorded("reviewer", changes{"username": login, "mergeRequestInteraction.reviewState": state})
+}
+
+func branchJSON() string {
+	return recorded("branch", changes{"commit.id": "ba5e"})
 }
 
 func TestReadAuthorTellsWhatAReviewerNeedsToKnow(t *testing.T) {
 	fake, watcher := newProjectForge(t)
-	fake.rest[mainTip] = `{"commit":{"id":"ba5e"}}`
+	fake.rest[mainTip] = branchJSON()
 	fake.pages = [][2]string{{"state: opened", pageJSON("",
-		authoredJSON(5, "opened", `,"approved":true,"approvedBy":{"nodes":[{"username":"jane-doe"}]},"reviewers":{"nodes":[{"username":"jane-doe"}]}`,
-			watchedNote("1", "jane-doe", "approved", "approved this merge request"),
-			watchedNote("2", "jane-doe", "unapproved", "unapproved this merge request"),
-			watchedNote("3", "sam-lee", "title", "marked this merge request as **ready**"),
-			watchedNote("4", "jane-doe", "requested_changes", "requested changes"),
-			watchedNote("5", "jane-doe", "commit", "added 1 commit")),
-		authoredJSON(6, "locked", ""))}}
+		authoredJSON(5, "opened", changes{
+			"approvedBy.nodes": list(`{"username":"jane-doe"}`), "reviewers.nodes": list(reviewerJSON("jane-doe", "APPROVED")),
+			"notes.nodes": list(
+				watchedNote("1", "jane-doe", "approved", nil), watchedNote("2", "jane-doe", "unapproved", nil), watchedNote("3", "sam-lee", "ready", nil),
+				watchedNote("4", "jane-doe", "requested changes", nil), watchedNote("5", "jane-doe", "commits", nil)),
+		}),
+		authoredJSON(6, "locked", nil))}}
 
 	read, err := watcher.ReadAuthor(t.Context(), samScope, nil, time.Time{})
 	require.NoError(t, err)
 
 	require.Len(t, read.PullRequests, 2)
 	fact := read.PullRequests[0]
-	at, jane := time.Date(2026, 10, 12, 9, 10, 0, 0, time.UTC), forge.Actor{Login: "jane-doe"}
+	jane := forge.Actor{Login: "jane-doe"}
 	assert.Equal(t, watch.AuthorPullRequest{
 		ID: "gid://gitlab/MergeRequest/105", Number: 5, URL: "https://gitlab.example.com/mr/5", Title: "Tune valve", Author: forge.Actor{Login: "sam-lee"},
-		State: "open", UpdatedAt: time.Date(2026, 10, 12, 9, 0, 0, 0, time.UTC), ObservedAt: fact.ObservedAt,
-		ReadyEventID: "octo-org/launch/rocket!5:3", ReviewDecision: "APPROVED",
+		State: "open", UpdatedAt: at(0), ObservedAt: fact.ObservedAt,
+		ReadyEventID: "octo-org/launch/rocket!5:gid://gitlab/Note/3", ReviewDecision: "APPROVED",
 		Head: watch.Revision{Ref: "tune", OID: "c0ffee", Exists: true},
 		Base: watch.Revision{Repository: "octo-org/launch/rocket", Ref: "release/1", OID: "ba5e", Exists: true},
 		Reviews: []watch.AuthorReview{
-			{ID: "octo-org/launch/rocket!5:1", URL: "https://gitlab.example.com/n/1", Reviewer: jane, Own: true, State: "DISMISSED", SubmittedAt: at, UpdatedAt: at},
-			{ID: "octo-org/launch/rocket!5:4", URL: "https://gitlab.example.com/n/4", Reviewer: jane, Own: true, State: "CHANGES_REQUESTED", SubmittedAt: at, UpdatedAt: at},
+			{ID: "octo-org/launch/rocket!5:gid://gitlab/Note/1", URL: "https://gitlab.example.com/n/1", Reviewer: jane, Own: true, State: "DISMISSED", SubmittedAt: at(10), UpdatedAt: at(10)},
+			{ID: "octo-org/launch/rocket!5:gid://gitlab/Note/4", URL: "https://gitlab.example.com/n/4", Reviewer: jane, Own: true, State: "CHANGES_REQUESTED", SubmittedAt: at(10), UpdatedAt: at(10)},
 		},
 	}, fact)
 	assert.Equal(t, "open", read.PullRequests[1].State, "a merge request is locked while it merges")
@@ -58,18 +70,20 @@ func TestReadAuthorTellsWhatAReviewerNeedsToKnow(t *testing.T) {
 }
 
 func TestReadAuthorPutsTheVerdictsInTheWordsOfGitHub(t *testing.T) {
-	tests := map[string]struct{ more, want string }{
-		"no reviewer and no approval needed": {`,"approved":true`, ""},
-		"waiting for a reviewer":             {`,"approved":true,"reviewers":{"nodes":[{"username":"jane-doe","mergeRequestInteraction":{"reviewState":"UNREVIEWED"}}]}`, "REVIEW_REQUIRED"},
-		"changes requested next to an approval": {
-			`,"approved":true,"approvedBy":{"nodes":[{"username":"richard-roe"}]},"reviewers":{"nodes":[{"username":"jane-doe","mergeRequestInteraction":{"reviewState":"REQUESTED_CHANGES"}}]}`,
-			"CHANGES_REQUESTED",
-		},
+	tests := map[string]struct {
+		more changes
+		want string
+	}{
+		"no reviewer and no approval needed": {nil, ""},
+		"waiting for a reviewer":             {changes{"reviewers.nodes": list(reviewerJSON("jane-doe", "UNREVIEWED"))}, "REVIEW_REQUIRED"},
+		"changes requested next to an approval": {changes{
+			"approvedBy.nodes": list(`{"username":"richard-roe"}`), "reviewers.nodes": list(reviewerJSON("jane-doe", "REQUESTED_CHANGES")),
+		}, "CHANGES_REQUESTED"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			fake, watcher := newProjectForge(t)
-			fake.rest[mainTip] = `{"commit":{"id":"ba5e"}}`
+			fake.rest[mainTip] = branchJSON()
 			fake.pages = [][2]string{{"state: opened", pageJSON("", authoredJSON(5, "opened", tt.more))}}
 
 			read, err := watcher.ReadAuthor(t.Context(), samScope, nil, time.Time{})
@@ -83,16 +97,14 @@ func TestReadAuthorPutsTheVerdictsInTheWordsOfGitHub(t *testing.T) {
 
 func TestReadAuthorLooksUpWhatLeftTheOpenOnesAndKeepsWhatWasClosed(t *testing.T) {
 	fake, watcher := newProjectForge(t)
-	fake.rest[mainTip] = `{"commit":{"id":"ba5e"}}`
-	fake.rest[watchProject+"/merge_requests/5/resource_state_events"] = `[
-		{"id":6,"user":{"username":"sam-lee"},"created_at":"2026-10-12T09:01:00Z","state":"closed"},
-		{"id":7,"user":{"username":"sam-lee"},"created_at":"2026-10-12T09:11:00Z","state":"merged"}]`
-	fake.rest[watchProject+"/merge_requests/8/resource_state_events"] = `[{"id":9,"user":{"username":"sam-lee"},"created_at":"2026-10-12T09:12:00Z","state":"closed"}]`
+	fake.rest[mainTip] = branchJSON()
+	fake.rest[watchProject+"/merge_requests/5/resource_state_events"] = string(list(changeJSON("stateEvents.closed", 6, 1), changeJSON("stateEvents.merged", 7, 11)))
+	fake.rest[watchProject+"/merge_requests/8/resource_state_events"] = string(list(changeJSON("stateEvents.closed", 9, 12)))
 	fake.pages = [][2]string{
-		{`iids: ["5"]`, pageJSON("", authoredJSON(5, "merged", ""))},
-		{`createdAfter: "2026-10-12T08:00:00Z"`, pageJSON("", authoredJSON(8, "closed", ""), authoredJSON(7, "opened", ""))},
-		{`after: "older"`, pageJSON("", authoredJSON(6, "opened", ""))},
-		{"state: opened", pageJSON("older", authoredJSON(7, "opened", ""))},
+		{`iids: ["5"]`, pageJSON("", authoredJSON(5, "merged", nil))},
+		{`createdAfter: "2026-10-12T08:00:00Z"`, pageJSON("", authoredJSON(8, "closed", nil), authoredJSON(7, "opened", nil))},
+		{`after: "older"`, pageJSON("", authoredJSON(6, "opened", nil))},
+		{"state: opened", pageJSON("older", authoredJSON(7, "opened", nil))},
 	}
 	previous := []watch.AuthorPullRequest{
 		{ID: "gid://gitlab/MergeRequest/104", Number: 4, State: "merged"},

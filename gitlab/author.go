@@ -29,7 +29,7 @@ type authorMergeRequest struct {
 	SourceProject, TargetProject            struct{ FullPath string }
 	ApprovedBy                              struct{ Nodes []workUser }
 	Reviewers                               workUsers
-	Notes                                   struct{ Nodes []topicNote }
+	Notes                                   struct{ Nodes []notePayload }
 }
 
 // decision puts the verdicts of the reviewers in the words GitHub has for them. GitLab calls a merge request that needs
@@ -54,7 +54,7 @@ func (m authorMergeRequest) decision() string {
 func (m authorMergeRequest) addActivity(fact *watch.AuthorPullRequest, topic watch.Topic, login string) {
 	for _, note := range m.Notes.Nodes {
 		event, _ := note.event(topic)
-		id, reviewer := topic.String()+":"+note.ID, note.Author.actor()
+		id, reviewer := topic.String()+":"+note.stableID(), note.Author.actor()
 		if event.Kind == watch.KindReadyForReview {
 			fact.ReadyEventID = id
 		}

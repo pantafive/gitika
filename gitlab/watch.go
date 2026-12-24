@@ -109,15 +109,9 @@ func (h topicHead) checks() []watch.Event {
 	return events
 }
 
-type topicNote struct {
-	notePayload
-	System             bool
-	SystemNoteMetadata struct{ Action string }
-}
-
 // event reads a note the way GitLab words it; a note that tells nothing new to a watcher is false.
-func (n topicNote) event(topic watch.Topic) (watch.Event, bool) {
-	event := watch.Event{ID: n.ID, Actor: n.Author.actor(), At: n.CreatedAt, URL: n.URL}
+func (n notePayload) event(topic watch.Topic) (watch.Event, bool) {
+	event := watch.Event{ID: n.stableID(), Actor: n.Author.actor(), At: n.CreatedAt, URL: n.URL}
 	if !n.System {
 		event.Kind, event.Summary, event.Body = watch.KindComment, "commented", n.Body
 		if n.Position != nil {
@@ -375,7 +369,7 @@ func (w *Watcher) changes(ctx context.Context, topic watch.Topic, head topicHead
 
 func (w *Watcher) activity(ctx context.Context, topic watch.Topic, head topicHead) ([]watch.Event, error) {
 	read, err := readTopics[struct {
-		Notes struct{ Nodes []topicNote }
+		Notes struct{ Nodes []notePayload }
 	}](ctx, w.client, []watch.Topic{topic}, topicNotesFields, topicNotesFields)
 	if err != nil {
 		return nil, err

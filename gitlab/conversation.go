@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +21,7 @@ const (
 	// GitLab has no search for what a person commented on or was mentioned in; the person's own comments and mention
 	// to-dos of this period stand in for it.
 	involvementPeriod = 90 * 24 * time.Hour
-	// GitLab refuses a query above 250 points of complexity; the state of a merge request costs 6 and its comments 57.
+	// GitLab refuses a query above 250 points of complexity; the state of a merge request costs 6 and its notes 60.
 	stateBatchSize     = 25
 	remarksBatchSize   = 4
 	mergeRequestPrefix = "gid://gitlab/MergeRequest/"
@@ -33,8 +34,8 @@ const mentionFilter = `action: [mentioned, directly_addressed], state: [pending,
 const mentionFields = `createdAt targetEntity { ... on MergeRequest { id state } ... on Issue { id state } }`
 
 const remarksFields = `id iid title webUrl reference(full: true) author { username bot }
-notes(filter: ONLY_COMMENTS, first: 100, after: %q) { pageInfo { hasNextPage endCursor } nodes {
-  id url body createdAt author { username bot } position { filePath newLine oldLine }
+notes(first: 100, after: %q) { pageInfo { hasNextPage endCursor } nodes {
+  id url body createdAt system author { username bot } position { filePath newLine oldLine } systemNoteMetadata { action }
   discussion { id resolvable resolved } userPermissions { resolveNote }
 } }`
 
@@ -71,7 +72,14 @@ type notePayload struct {
 		ID                   string
 		Resolvable, Resolved bool
 	}
-	UserPermissions struct{ ResolveNote bool }
+	UserPermissions    struct{ ResolveNote bool }
+	System             bool
+	SystemNoteMetadata struct{ Action string }
+}
+
+// stableID outlives the first reply to a comment, which changes the class GitLab puts in the ID.
+func (n notePayload) stableID() string {
+	return "gid://gitlab/Note/" + path.Base(n.ID)
 }
 
 type remarksPayload struct {
@@ -85,7 +93,7 @@ type remarksPayload struct {
 	}
 }
 
-// conversation counts a thread of an issue among its comments, resolvable or not: an issue waits on the viewer for a
+// conversation takes a request for changes, which GitLab notes apart from its summary, as a comment. It counts a thread of an issue among its comments, resolvable or not: an issue waits on the viewer for a
 // mention alone.
 func (p remarksPayload) conversation(account forge.AccountID) conversation.Conversation {
 	result := conversation.Conversation{
@@ -101,7 +109,13 @@ func (p remarksPayload) conversation(account forge.AccountID) conversation.Conve
 	slices.SortStableFunc(p.Notes.Nodes, func(a, b notePayload) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	for _, note := range p.Notes.Nodes {
 		remark := conversation.Remark{
-			ID: note.ID, Author: note.Author.actor(), Body: note.Body, Event: inbox.EventCommented, URL: note.URL, CreatedAt: note.CreatedAt,
+			ID: note.stableID(), Author: note.Author.actor(), Body: note.Body, Event: inbox.EventCommented, URL: note.URL, CreatedAt: note.CreatedAt,
+		}
+		if note.System {
+			if note.SystemNoteMetadata.Action != "requested_changes" {
+				continue
+			}
+			remark.Event, remark.RequestsChanges = inbox.EventReviewed, true
 		}
 		if !isMergeRequest || !note.Discussion.Resolvable {
 			result.Comments = append(result.Comments, remark)
@@ -159,17 +173,7 @@ func (c *Client) involvedSubjects(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	for batch := range slices.Chunk(commented, stateBatchSize) {
-		data := map[string]*subjectState{}
-		if err := c.graphQL(ctx, subjectsQuery(batch, "id state"), nil, &data); err != nil {
-			return nil, err
-		}
-		for _, subject := range data {
-			if subject != nil && subject.State == "opened" {
-				open = append(open, subject.ID)
-			}
-		}
-	}
+	open = append(open, commented...)
 	slices.Sort(open)
 	return slices.Compact(open), nil
 }
@@ -209,8 +213,8 @@ func (c *Client) openSubjects(ctx context.Context, list, filter, fields string, 
 	return open, nil
 }
 
-// commentedMergeRequests returns the IDs of the merge requests the viewer commented on. Only the first call reads the
-// whole period; the later ones add the comments made since.
+// commentedMergeRequests returns the IDs of the open merge requests the viewer commented on. Only the first call reads
+// the whole period; the later ones add the comments made since and forget what is no longer open.
 func (c *Client) commentedMergeRequests(ctx context.Context, since time.Time) ([]string, error) {
 	startedAt := time.Now()
 	c.mu.Lock()
@@ -221,8 +225,8 @@ func (c *Client) commentedMergeRequests(ctx context.Context, since time.Time) ([
 	}
 	events, err := everyPage[struct {
 		Note struct {
-			NoteableID   int64  `json:"notable_id"`
-			NoteableType string `json:"notable_type"`
+			NoteableID   int64  `json:"noteable_id"`
+			NoteableType string `json:"noteable_type"`
 		}
 	}](ctx, c, "/events", url.Values{"action": {"commented"}, "after": {since.UTC().Format(time.DateOnly)}})
 	if err != nil {
@@ -234,8 +238,21 @@ func (c *Client) commentedMergeRequests(ctx context.Context, since time.Time) ([
 			c.commented = append(c.commented, id)
 		}
 	}
-	c.commentedThrough = startedAt
-	return c.commented, nil
+	var open []string
+	for batch := range slices.Chunk(c.commented, stateBatchSize) {
+		data := map[string]*subjectState{}
+		if err := c.graphQL(ctx, subjectsQuery(batch, "id state"), nil, &data); err != nil {
+			return nil, err
+		}
+		for _, subject := range data {
+			// A merge request is locked while it merges, which may fail.
+			if subject != nil && threadState(subject.State) == "open" {
+				open = append(open, subject.ID)
+			}
+		}
+	}
+	c.commented, c.commentedThrough = open, startedAt
+	return open, nil
 }
 
 func subjectsQuery(ids []string, fields string) string {
@@ -263,12 +280,16 @@ func (c *Client) readRemarks(ctx context.Context, ids []string) ([]conversation.
 			continue
 		}
 		for page := subject.Notes.PageInfo; page.HasNextPage; {
-			rest := map[string]remarksPayload{}
+			rest := map[string]*remarksPayload{}
 			if err := c.graphQL(ctx, subjectsQuery([]string{subject.ID}, fmt.Sprintf(remarksFields, page.EndCursor)), nil, &rest); err != nil {
 				return nil, err
 			}
-			subject.Notes.Nodes = append(subject.Notes.Nodes, rest["s0"].Notes.Nodes...)
-			page = rest["s0"].Notes.PageInfo
+			next := rest["s0"]
+			if next == nil {
+				return nil, fmt.Errorf("%s went away while its comments were read", subject.Reference)
+			}
+			subject.Notes.Nodes = append(subject.Notes.Nodes, next.Notes.Nodes...)
+			page = next.Notes.PageInfo
 		}
 		conversations = append(conversations, subject.conversation(c.account.ID))
 	}

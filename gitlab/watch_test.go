@@ -2,6 +2,7 @@ package gitlab_test
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -32,8 +33,8 @@ var (
 type watchForge struct {
 	head, issueHead string
 	notes           []string
-	states, labels  string
-	closes          string
+	states, labels  []string
+	closes          []string
 	activityReads   int
 	refusesNotes    bool
 	origin          string
@@ -41,7 +42,7 @@ type watchForge struct {
 
 func newWatchForge(t *testing.T) (*watchForge, *gitlab.Watcher) {
 	t.Helper()
-	fake := &watchForge{head: headJSON("2026-10-12T09:00:00Z", ""), issueHead: headJSON("2026-10-12T09:00:00Z", ""), states: "[]", labels: "[]", closes: "[]"}
+	fake := &watchForge{head: headJSON("mergeRequestHead", 0, nil), issueHead: headJSON("issueHead", 0, nil)}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+testToken {
 			http.Error(w, `{"message":"401 Unauthorized"}`, http.StatusUnauthorized)
@@ -51,11 +52,11 @@ func newWatchForge(t *testing.T) (*watchForge, *gitlab.Watcher) {
 		case "/api/graphql":
 			fake.answer(t, w, r)
 		case watchProject + "/merge_requests/5/closes_issues":
-			writeBody(t, w, strings.ReplaceAll(fake.closes, "ORIGIN", fake.origin))
+			writeBody(t, w, string(list(fake.closes...)))
 		case watchProject + "/merge_requests/5/resource_state_events", watchProject + "/issues/5/resource_state_events":
-			writeBody(t, w, fake.states)
+			writeBody(t, w, string(list(fake.states...)))
 		case watchProject + "/issues/5/resource_label_events":
-			writeBody(t, w, fake.labels)
+			writeBody(t, w, string(list(fake.labels...)))
 		default:
 			http.NotFound(w, r)
 		}
@@ -101,27 +102,46 @@ func (f *watchForge) answer(t *testing.T, w http.ResponseWriter, r *http.Request
 	writeBody(t, w, `{"data":{`+strings.Join(topics, ",")+`}}`)
 }
 
-func headJSON(updatedAt, more string) string {
-	return `{"id":"gid://gitlab/MergeRequest/31","title":"Tune valve","webUrl":"https://gitlab.example.com` + rocketURL + `/-/merge_requests/5","state":"opened",
-		"updatedAt":"` + updatedAt + `","author":{"username":"sam-lee","bot":false},"diffHeadSha":"c0ffee"` + more + `}`
-}
-
-func pipelineJSON(status, finishedAt, jobs string) string {
-	return `,"headPipeline":{"id":"gid://gitlab/Ci::Pipeline/3","path":"` + rocketURL + `/-/pipelines/3","status":"` + status + `","finishedAt":` + finishedAt + `,"jobs":{"nodes":[` + jobs + `]}}`
-}
-
-func jobJSON(id, name, allowFailure string) string {
-	return `{"id":"gid://gitlab/Ci::Build/` + id + `","name":"` + name + `","finishedAt":"2026-10-12T09:05:00Z","webPath":"` + rocketURL + `/-/jobs/` + id + `","allowFailure":` + allowFailure + `}`
-}
-
-func watchedNote(id, login, action, body string) string {
-	metadata, system := "null", "false"
-	if action != "" {
-		metadata, system = `{"action":"`+action+`"}`, "true"
+func headJSON(example string, minute int, more changes) string {
+	all := changes{
+		"title": "Tune valve", "webUrl": "https://gitlab.example.com" + rocketURL + "/-/merge_requests/5", "updatedAt": at(minute),
+		"author.username": "sam-lee", "notes.nodes": list(),
 	}
-	encoded, _ := json.Marshal(body)
-	return `{"id":"` + id + `","url":"https://gitlab.example.com/n/` + id + `","body":` + string(encoded) + `,"createdAt":"2026-10-12T09:10:00Z","system":` + system + `,
-		"author":{"username":"` + login + `","bot":false},"position":null,"systemNoteMetadata":` + metadata + `}`
+	if example == "issueHead" {
+		all["labels.nodes"] = list()
+	} else {
+		all["diffHeadSha"], all["headPipeline"] = "c0ffee", nil
+	}
+	maps.Copy(all, more)
+	return recorded(example, all)
+}
+
+func at(minute int) time.Time {
+	return time.Date(2026, 10, 12, 9, minute, 0, 0, time.UTC)
+}
+
+func pipelineJSON(status string, finishedAt any, jobs ...string) json.RawMessage {
+	return json.RawMessage(recorded("passedPipeline", changes{
+		"id": "gid://gitlab/Ci::Pipeline/3", "path": rocketURL + "/-/pipelines/3", "status": status, "finishedAt": finishedAt, "jobs.nodes": list(jobs...),
+	}))
+}
+
+func jobJSON(id, name string, mayFail bool) string {
+	return recorded("failedJob", changes{
+		"id": "gid://gitlab/Ci::Build/" + id, "name": name, "finishedAt": at(5), "webPath": rocketURL + "/-/jobs/" + id, "allowFailure": mayFail,
+	})
+}
+
+func watchedNote(id, login, example string, more changes) string {
+	all := changes{
+		"id": "gid://gitlab/Note/" + id, "url": "https://gitlab.example.com/n/" + id, "createdAt": at(10), "author.username": login,
+	}
+	maps.Copy(all, more)
+	return recorded("notes."+example, all)
+}
+
+func changeJSON(example string, id, minute int) string {
+	return recorded(example, changes{"id": id, "user.username": "sam-lee", "created_at": at(minute)})
 }
 
 // told is what an event says, without what every event of the topic shares.
@@ -149,48 +169,60 @@ func poll(t *testing.T, watcher *gitlab.Watcher, topics ...watch.Topic) []watch.
 
 func TestPollTakesTheFirstSightAsThePastAndReportsWhatFollows(t *testing.T) {
 	fake, watcher := newWatchForge(t)
-	fake.notes = []string{watchedNote("1", "sam-lee", "", "Before the watch")}
+	fake.notes = []string{watchedNote("1", "sam-lee", "comment", nil)}
 
 	assert.Empty(t, poll(t, watcher, valveMR))
 	assert.Empty(t, poll(t, watcher, valveMR))
 	assert.Equal(t, 1, fake.activityReads, "a quiet topic costs its head alone")
 
-	fake.head = headJSON("2026-10-12T09:10:00Z", "")
+	fake.head = headJSON("mergeRequestHead", 10, nil)
 	fake.notes = append(fake.notes,
-		watchedNote("2", "sam-lee", "", "Why?"),
-		strings.Replace(watchedNote("3", "jane-doe", "", "Off by one"), `"position":null`, `"position":{"filePath":"valve.go","newLine":null,"oldLine":7}`, 1),
+		watchedNote("2", "sam-lee", "comment", changes{"body": "Why?"}),
+		watchedNote("3", "jane-doe", "inline comment", changes{"body": "Off by one", "position.filePath": "valve.go", "position.newLine": nil, "position.oldLine": 7}),
 	)
 
 	events := poll(t, watcher, valveMR)
 
-	at := time.Date(2026, 10, 12, 9, 10, 0, 0, time.UTC)
 	assert.Equal(t, []watch.Event{{
-		ID: "octo-org/launch/rocket!5:2", Kind: watch.KindComment, Topic: valveMR, Author: forge.Actor{Login: "sam-lee"}, Title: "Tune valve",
-		Actor: forge.Actor{Login: "sam-lee"}, At: at, URL: "https://gitlab.example.com/n/2", Summary: "commented", Body: "Why?",
+		ID: "octo-org/launch/rocket!5:gid://gitlab/Note/2", Kind: watch.KindComment, Topic: valveMR, Author: forge.Actor{Login: "sam-lee"}, Title: "Tune valve",
+		Actor: forge.Actor{Login: "sam-lee"}, At: at(10), URL: "https://gitlab.example.com/n/2", Summary: "commented", Body: "Why?",
 	}, {
-		ID: "octo-org/launch/rocket!5:3", Kind: watch.KindReviewComment, Topic: valveMR, Author: forge.Actor{Login: "sam-lee"}, Title: "Tune valve",
-		Actor: forge.Actor{Login: "jane-doe"}, Own: true, At: at, URL: "https://gitlab.example.com/n/3", Summary: "commented on valve.go", Body: "Off by one",
+		ID: "octo-org/launch/rocket!5:gid://gitlab/Note/3", Kind: watch.KindReviewComment, Topic: valveMR, Author: forge.Actor{Login: "sam-lee"}, Title: "Tune valve",
+		Actor: forge.Actor{Login: "jane-doe"}, Own: true, At: at(10), URL: "https://gitlab.example.com/n/3", Summary: "commented on valve.go", Body: "Off by one",
 		Path: "valve.go", Line: 7,
 	}}, events)
 	assert.Empty(t, poll(t, watcher, valveMR), "an event is reported once")
+}
+
+func TestACommentThatBecameAThreadIsNotReportedAgain(t *testing.T) {
+	fake, watcher := newWatchForge(t)
+	poll(t, watcher, valveMR)
+	fake.head = headJSON("mergeRequestHead", 10, nil)
+	fake.notes = []string{watchedNote("255", "sam-lee", "comment", nil)}
+	require.Len(t, poll(t, watcher, valveMR), 1)
+
+	fake.head = headJSON("mergeRequestHead", 11, nil)
+	fake.notes = []string{watchedNote("255", "sam-lee", "comment", changes{"id": "gid://gitlab/DiscussionNote/255"})}
+
+	assert.Empty(t, poll(t, watcher, valveMR))
 }
 
 func TestPollReportsAnApprovalThatLeavesUpdatedAtAlone(t *testing.T) {
 	fake, watcher := newWatchForge(t)
 	poll(t, watcher, valveMR)
 
-	fake.head = headJSON("2026-10-12T09:00:00Z", `,"notes":{"nodes":[{"id":"1"}]}`)
-	fake.notes = []string{watchedNote("1", "sam-lee", "approved", "approved this merge request")}
+	fake.head = headJSON("mergeRequestHead", 0, changes{"notes.nodes": list(`{"id":"gid://gitlab/Note/1"}`)})
+	fake.notes = []string{watchedNote("1", "sam-lee", "approved", nil)}
 
-	assert.Equal(t, []told{{"octo-org/launch/rocket!5:1", "approved", "sam-lee", watch.KindReview, false}}, tell(poll(t, watcher, valveMR)))
+	assert.Equal(t, []told{{"octo-org/launch/rocket!5:gid://gitlab/Note/1", "approved", "sam-lee", watch.KindReview, false}}, tell(poll(t, watcher, valveMR)))
 }
 
 func TestPollReportsALabelThatLeavesUpdatedAtAlone(t *testing.T) {
 	fake, watcher := newWatchForge(t)
 	poll(t, watcher, valveIssue)
 
-	fake.issueHead = headJSON("2026-10-12T09:00:00Z", `,"labels":{"nodes":[{"title":"bug"}]}`)
-	fake.labels = `[{"id":1,"user":{"username":"sam-lee"},"created_at":"2026-10-12T09:00:40Z","label":{"name":"bug"},"action":"add"}]`
+	fake.issueHead = headJSON("issueHead", 0, changes{"labels.nodes": list(`{"title":"bug"}`)})
+	fake.labels = []string{changeJSON("labelEvents.add", 1, 1)}
 
 	assert.Equal(t, []told{{"octo-org/launch/rocket#5:labeled/1", "added label bug", "sam-lee", watch.KindLabeled, false}}, tell(poll(t, watcher, valveIssue)))
 }
@@ -198,26 +230,26 @@ func TestPollReportsALabelThatLeavesUpdatedAtAlone(t *testing.T) {
 func TestPollReadsWhatGitLabNotesOnAMergeRequest(t *testing.T) {
 	fake, watcher := newWatchForge(t)
 	poll(t, watcher, valveMR)
-	fake.head = headJSON("2026-10-12T09:10:00Z", "")
+	fake.head = headJSON("mergeRequestHead", 10, nil)
 	fake.notes = []string{
-		watchedNote("1", "sam-lee", "approved", "approved this merge request"),
-		watchedNote("2", "sam-lee", "requested_changes", "requested changes"),
-		watchedNote("3", "jane-doe", "reviewer", "requested review from @sam-lee"),
-		watchedNote("4", "jane-doe", "title", "marked this merge request as **ready**"),
-		watchedNote("5", "jane-doe", "commit", "added 2 commits\n\n<ul><li>c0ffee - Tune</li></ul>"),
-		watchedNote("6", "sam-lee", "unapproved", "unapproved this merge request"),
-		watchedNote("7", "jane-doe", "reviewer", "removed review request for @sam-lee"),
-		watchedNote("8", "jane-doe", "title", "marked this merge request as **draft**"),
-		watchedNote("9", "sam-lee", "cross_reference", "mentioned in merge request !8"),
+		watchedNote("1", "sam-lee", "approved", nil),
+		watchedNote("2", "sam-lee", "requested changes", nil),
+		watchedNote("3", "jane-doe", "review requested", nil),
+		watchedNote("4", "jane-doe", "ready", nil),
+		watchedNote("5", "jane-doe", "commits", nil),
+		watchedNote("6", "sam-lee", "unapproved", nil),
+		watchedNote("7", "jane-doe", "review request removed", nil),
+		watchedNote("8", "jane-doe", "draft", nil),
+		watchedNote("9", "sam-lee", "mentioned in a merge request", nil),
 	}
-	fake.states = `[{"id":7,"user":{"username":"sam-lee"},"created_at":"2026-10-12T09:11:00.250Z","state":"merged"}]`
+	fake.states = []string{changeJSON("stateEvents.merged", 7, 11)}
 
 	assert.Equal(t, []told{
-		{"octo-org/launch/rocket!5:1", "approved", "sam-lee", watch.KindReview, false},
-		{"octo-org/launch/rocket!5:2", "requested changes", "sam-lee", watch.KindReview, false},
-		{"octo-org/launch/rocket!5:3", "requested review from @sam-lee", "jane-doe", watch.KindReviewRequested, true},
-		{"octo-org/launch/rocket!5:4", "marked ready for review", "jane-doe", watch.KindReadyForReview, true},
-		{"octo-org/launch/rocket!5:5", "added 2 commits", "jane-doe", watch.KindCommits, true},
+		{"octo-org/launch/rocket!5:gid://gitlab/Note/1", "approved", "sam-lee", watch.KindReview, false},
+		{"octo-org/launch/rocket!5:gid://gitlab/Note/2", "requested changes", "sam-lee", watch.KindReview, false},
+		{"octo-org/launch/rocket!5:gid://gitlab/Note/3", "requested review from @sam-lee", "jane-doe", watch.KindReviewRequested, true},
+		{"octo-org/launch/rocket!5:gid://gitlab/Note/4", "marked ready for review", "jane-doe", watch.KindReadyForReview, true},
+		{"octo-org/launch/rocket!5:gid://gitlab/Note/5", "added 1 commit", "jane-doe", watch.KindCommits, true},
 		{"octo-org/launch/rocket!5:merged/7", "merged", "sam-lee", watch.KindMerged, false},
 	}, tell(poll(t, watcher, valveMR)))
 }
@@ -225,21 +257,19 @@ func TestPollReadsWhatGitLabNotesOnAMergeRequest(t *testing.T) {
 func TestPollReadsWhatGitLabNotesOnAnIssue(t *testing.T) {
 	fake, watcher := newWatchForge(t)
 	poll(t, watcher, valveIssue)
-	fake.issueHead = headJSON("2026-10-12T09:10:00Z", "")
+	fake.issueHead = headJSON("issueHead", 10, nil)
 	fake.notes = []string{
-		watchedNote("1", "sam-lee", "assignee", "assigned to @jane-doe"),
-		watchedNote("2", "sam-lee", "cross_reference", "mentioned in merge request !8"),
-		watchedNote("3", "sam-lee", "cross_reference", "mentioned in commit c0ffee"),
-		watchedNote("4", "sam-lee", "assignee", "unassigned @jane-doe"),
+		watchedNote("1", "sam-lee", "assigned", nil),
+		watchedNote("2", "sam-lee", "mentioned in a merge request", nil),
+		watchedNote("3", "sam-lee", "mentioned in a commit", nil),
+		watchedNote("4", "sam-lee", "unassigned", nil),
 	}
-	fake.states = `[{"id":7,"user":{"username":"sam-lee"},"created_at":"2026-10-12T09:11:00Z","state":"closed"}]`
-	fake.labels = `[{"id":1,"user":{"username":"sam-lee"},"created_at":"2026-10-12T09:12:00Z","label":{"name":"bug"},"action":"add"},
-		{"id":2,"user":{"username":"sam-lee"},"created_at":"2026-10-12T09:13:00Z","label":{"name":"bug"},"action":"remove"},
-		{"id":3,"user":{"username":"sam-lee"},"created_at":"2026-10-12T09:14:00Z","label":null,"action":"add"}]`
+	fake.states = []string{changeJSON("stateEvents.closed", 7, 11)}
+	fake.labels = []string{changeJSON("labelEvents.add", 1, 12), changeJSON("labelEvents.remove", 2, 13), changeJSON("labelEvents.deleted", 3, 14)}
 
 	assert.Equal(t, []told{
-		{"octo-org/launch/rocket#5:1", "assigned to @jane-doe", "sam-lee", watch.KindAssigned, false},
-		{"octo-org/launch/rocket#5:2", "mentioned in merge request !8", "sam-lee", watch.KindReferenced, false},
+		{"octo-org/launch/rocket#5:gid://gitlab/Note/1", "assigned to @jane-doe", "sam-lee", watch.KindAssigned, false},
+		{"octo-org/launch/rocket#5:gid://gitlab/Note/2", "mentioned in merge request !7", "sam-lee", watch.KindReferenced, false},
 		{"octo-org/launch/rocket#5:closed/7", "closed", "sam-lee", watch.KindClosed, false},
 		{"octo-org/launch/rocket#5:labeled/1", "added label bug", "sam-lee", watch.KindLabeled, false},
 		{"octo-org/launch/rocket#5:unlabeled/2", "removed label bug", "sam-lee", watch.KindUnlabeled, false},
@@ -251,15 +281,15 @@ func TestPollReportsThePipelineAndTheConflictOfTheHead(t *testing.T) {
 	poll(t, watcher, valveMR)
 	lint := "octo-org/launch/rocket!5:gid://gitlab/Ci::Build/1:2026-10-12T09:05:00Z"
 
-	fake.head = headJSON("2026-10-12T09:00:00Z", pipelineJSON("RUNNING", "null", jobJSON("1", "lint", "false")+","+jobJSON("2", "flaky", "true")))
+	fake.head = headJSON("mergeRequestHead", 0, changes{"headPipeline": pipelineJSON("RUNNING", nil, jobJSON("1", "lint", false), jobJSON("2", "flaky", true))})
 	events := poll(t, watcher, valveMR)
 	assert.Equal(t, []told{{lint, "check lint failed", "", watch.KindCheckFailed, false}}, tell(events))
 	assert.Equal(t, "https://gitlab.example.com"+rocketURL+"/-/jobs/1", events[0].URL)
 
-	fake.head = headJSON("2026-10-12T09:00:00Z", pipelineJSON("FAILED", `"2026-10-12T09:06:00Z"`, jobJSON("1", "lint", "false")))
+	fake.head = headJSON("mergeRequestHead", 0, changes{"headPipeline": pipelineJSON("FAILED", at(6), jobJSON("1", "lint", false))})
 	assert.Empty(t, poll(t, watcher, valveMR), "the pipeline adds nothing to its failed job")
 
-	fake.head = headJSON("2026-10-12T09:00:00Z", pipelineJSON("SUCCESS", `"2026-10-12T09:07:00Z"`, "")+`,"conflicts":true`)
+	fake.head = headJSON("mergeRequestHead", 0, changes{"headPipeline": pipelineJSON("SUCCESS", at(7)), "conflicts": true})
 	assert.Equal(t, []told{
 		{"octo-org/launch/rocket!5:gid://gitlab/Ci::Pipeline/3:2026-10-12T09:07:00Z", "all checks passed", "", watch.KindChecksPassed, false},
 		{"octo-org/launch/rocket!5:conflict/c0ffee", "has merge conflicts", "", watch.KindConflict, false},
@@ -270,7 +300,7 @@ func TestPollReportsThePipelineAndTheConflictOfTheHead(t *testing.T) {
 func TestAPipelineThatFailedWithoutAJobIsReported(t *testing.T) {
 	fake, watcher := newWatchForge(t)
 	poll(t, watcher, valveMR)
-	fake.head = headJSON("2026-10-12T09:00:00Z", pipelineJSON("FAILED", `"2026-10-12T09:06:00Z"`, ""))
+	fake.head = headJSON("mergeRequestHead", 0, changes{"headPipeline": pipelineJSON("FAILED", at(6))})
 
 	assert.Equal(t, []told{
 		{"octo-org/launch/rocket!5:gid://gitlab/Ci::Pipeline/3:2026-10-12T09:06:00Z", "pipeline failed", "", watch.KindCheckFailed, false},
@@ -280,8 +310,8 @@ func TestAPipelineThatFailedWithoutAJobIsReported(t *testing.T) {
 func TestPollKeepsAChangeItCouldNotReadForTheNextPoll(t *testing.T) {
 	fake, watcher := newWatchForge(t)
 	poll(t, watcher, valveMR)
-	fake.head = headJSON("2026-10-12T09:10:00Z", "")
-	fake.notes = []string{watchedNote("1", "sam-lee", "", "Why?")}
+	fake.head = headJSON("mergeRequestHead", 10, nil)
+	fake.notes = []string{watchedNote("1", "sam-lee", "comment", nil)}
 
 	fake.refusesNotes = true
 	catch, err := watcher.Poll(t.Context(), []watch.Topic{valveMR})
@@ -297,8 +327,8 @@ func TestPollReportsATopicGitLabDoesNotShowNextToTheOthers(t *testing.T) {
 	gone := valveMR
 	gone.Number = 6
 	poll(t, watcher, valveMR)
-	fake.head = headJSON("2026-10-12T09:10:00Z", "")
-	fake.notes = []string{watchedNote("1", "sam-lee", "", "Why?")}
+	fake.head = headJSON("mergeRequestHead", 10, nil)
+	fake.notes = []string{watchedNote("1", "sam-lee", "comment", nil)}
 
 	catch, err := watcher.Poll(t.Context(), []watch.Topic{gone, valveMR})
 
@@ -310,9 +340,9 @@ func TestPollReportsATopicGitLabDoesNotShowNextToTheOthers(t *testing.T) {
 
 func TestSinceReportsWhatIsDatedAfterTheMoment(t *testing.T) {
 	fake, watcher := newWatchForge(t)
-	fake.head = headJSON("2026-10-12T09:10:00Z", pipelineJSON("SUCCESS", `"2026-10-12T09:07:00Z"`, "")+`,"conflicts":true`)
+	fake.head = headJSON("mergeRequestHead", 10, changes{"headPipeline": pipelineJSON("SUCCESS", at(7)), "conflicts": true})
 	fake.notes = []string{
-		strings.Replace(watchedNote("1", "sam-lee", "", "Old"), "09:10:00Z", "09:01:00Z", 1), watchedNote("2", "sam-lee", "", "New"),
+		watchedNote("1", "sam-lee", "comment", changes{"createdAt": at(1)}), watchedNote("2", "sam-lee", "comment", nil),
 	}
 
 	after := func(minute int) []told {
@@ -322,7 +352,7 @@ func TestSinceReportsWhatIsDatedAfterTheMoment(t *testing.T) {
 	}
 
 	passed := told{"octo-org/launch/rocket!5:gid://gitlab/Ci::Pipeline/3:2026-10-12T09:07:00Z", "all checks passed", "", watch.KindChecksPassed, false}
-	comment := told{"octo-org/launch/rocket!5:2", "commented", "sam-lee", watch.KindComment, false}
+	comment := told{"octo-org/launch/rocket!5:gid://gitlab/Note/2", "commented", "sam-lee", watch.KindComment, false}
 	assert.Equal(t, []told{passed, comment}, after(5))
 	assert.Equal(t, []told{comment}, after(8))
 	assert.Empty(t, poll(t, watcher, valveMR), "what Since reported is not reported again")
@@ -331,7 +361,11 @@ func TestSinceReportsWhatIsDatedAfterTheMoment(t *testing.T) {
 func TestLookupTypedTellsAMergeRequestFromTheIssueOfItsNumber(t *testing.T) {
 	fake, watcher := newWatchForge(t)
 	fake.issueHead = strings.Replace(fake.issueHead, "Tune valve", "Valve leaks", 1)
-	fake.closes = `[{"iid":9,"title":"Valve leaks","web_url":"ORIGIN` + rocketURL + `/-/work_items/9"},{"id":"ROCKET-1","title":"In another tracker"}]`
+	fake.closes = []string{
+		recorded("closedIssue", changes{"iid": 9, "web_url": fake.origin + rocketURL + "/-/work_items/9"}),
+		// GitLab's documentation of closes_issues shows an issue of an external tracker so.
+		`{"id":"ROCKET-1","title":"In another tracker"}`,
+	}
 
 	mergeRequest, err := watcher.LookupTyped(t.Context(), valveMR.Repository, 5, watch.TopicPullRequest)
 	require.NoError(t, err)

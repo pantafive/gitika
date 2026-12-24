@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,33 +60,34 @@ func newProjectForge(t *testing.T) (*projectForge, *gitlab.Watcher) {
 }
 
 func pageJSON(cursor string, nodes ...string) string {
-	return fmt.Sprintf(`{"pageInfo":{"hasNextPage":%t,"endCursor":%q},"nodes":[%s]}`, cursor != "", cursor, strings.Join(nodes, ","))
+	return recorded("page", changes{"pageInfo.hasNextPage": cursor != "", "pageInfo.endCursor": cursor, "nodes": list(nodes...)})
 }
 
-func threadJSON(kind string, number int, login, state string) string {
-	return fmt.Sprintf(`{"id":"gid://gitlab/%s/%d","iid":"%d","webUrl":"https://gitlab.example.com/t/%d","title":"Tune valve","description":"It leaks",
-		"state":%q,"draft":true,"createdAt":"2026-10-12T09:00:00Z","author":{"username":%q,"bot":false}}`, kind, 100+number, number, number, state, login)
+func threadJSON(example string, number int, login, state string) string {
+	return recorded(example, changes{
+		"id": fmt.Sprintf("gid://gitlab/%s/%d", example, 100+number), "iid": strconv.Itoa(number), "webUrl": fmt.Sprintf("https://gitlab.example.com/t/%d", number),
+		"title": "Tune valve", "description": "It leaks", "state": state, "createdAt": at(0), "author.username": login,
+	})
 }
 
 func TestReadRepositoryRecordsTheNewestThreadsFirst(t *testing.T) {
 	fake, watcher := newProjectForge(t)
 	fake.pages = [][2]string{
-		{"issues(", pageJSON("more", threadJSON("Issue", 9, "sam-lee", "closed"))},
-		{"mergeRequests(", pageJSON("more", threadJSON("MergeRequest", 5, "Jane-Doe", "opened"))},
+		{"issues(", pageJSON("more", threadJSON("issue", 9, "sam-lee", "closed"))},
+		{"mergeRequests(", pageJSON("more", threadJSON("mergeRequest", 5, "Jane-Doe", "opened"))},
 	}
 
 	read, err := watcher.ReadRepository(t.Context(), rocketScope, nil)
 	require.NoError(t, err)
 
-	at := time.Date(2026, 10, 12, 9, 0, 0, 0, time.UTC)
 	assert.Equal(t, []watch.RepositoryThread{
 		{
-			ID: "gid://gitlab/Issue/109", Type: watch.TopicIssue, Number: 9, URL: "https://gitlab.example.com/t/9", Title: "Tune valve", Body: "It leaks",
-			State: "closed", Author: forge.Actor{Login: "sam-lee"}, Draft: true, CreatedAt: at,
+			ID: "gid://gitlab/issue/109", Type: watch.TopicIssue, Number: 9, URL: "https://gitlab.example.com/t/9", Title: "Tune valve", Body: "It leaks",
+			State: "closed", Author: forge.Actor{Login: "sam-lee"}, CreatedAt: at(0),
 		},
 		{
-			ID: "gid://gitlab/MergeRequest/105", Type: watch.TopicPullRequest, Number: 5, URL: "https://gitlab.example.com/t/5", Title: "Tune valve", Body: "It leaks",
-			State: "open", Author: forge.Actor{Login: "Jane-Doe"}, Own: true, Draft: true, CreatedAt: at,
+			ID: "gid://gitlab/mergeRequest/105", Type: watch.TopicPullRequest, Number: 5, URL: "https://gitlab.example.com/t/5", Title: "Tune valve", Body: "It leaks",
+			State: "open", Author: forge.Actor{Login: "Jane-Doe"}, Own: true, CreatedAt: at(0),
 		},
 	}, read.Threads)
 	assert.Len(t, fake.queries, 2)
@@ -95,9 +96,9 @@ func TestReadRepositoryRecordsTheNewestThreadsFirst(t *testing.T) {
 func TestReadRepositoryReadsDownToTheMarks(t *testing.T) {
 	fake, watcher := newProjectForge(t)
 	fake.pages = [][2]string{
-		{`after: "older"`, pageJSON("oldest", threadJSON("Issue", 8, "sam-lee", "opened"), threadJSON("Issue", 7, "sam-lee", "opened"))},
-		{"issues(", pageJSON("older", threadJSON("Issue", 9, "sam-lee", "opened"))},
-		{"mergeRequests(", pageJSON("", threadJSON("MergeRequest", 5, "sam-lee", "opened"))},
+		{`after: "older"`, pageJSON("oldest", threadJSON("issue", 8, "sam-lee", "opened"), threadJSON("issue", 7, "sam-lee", "opened"))},
+		{"issues(", pageJSON("older", threadJSON("issue", 9, "sam-lee", "opened"))},
+		{"mergeRequests(", pageJSON("", threadJSON("mergeRequest", 5, "sam-lee", "opened"))},
 	}
 
 	read, err := watcher.ReadRepository(t.Context(), rocketScope, &watch.RepositoryMarks{Issue: 7, PullRequest: 5})
@@ -115,7 +116,7 @@ func TestReadRepositoryReadsDownToTheMarks(t *testing.T) {
 func TestReadRepositoryTellsThatItStoppedBeforeTheMarks(t *testing.T) {
 	fake, watcher := newProjectForge(t)
 	fake.pages = [][2]string{
-		{"issues(", pageJSON("older", threadJSON("Issue", 900, "sam-lee", "opened"))},
+		{"issues(", pageJSON("older", threadJSON("issue", 900, "sam-lee", "opened"))},
 		{"mergeRequests(", pageJSON("")},
 	}
 
