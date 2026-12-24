@@ -25,6 +25,9 @@ const (
 	stagingVariable = "GITIKA_UPDATE_STAGING"
 )
 
+// stagingPrefix begins the name of every folder the module keeps a download in, next to the app.
+const stagingPrefix = "wails-update-"
+
 // ErrRefused is a download that may not take the app's place, which another try would not change.
 var ErrRefused = errors.New("refused")
 
@@ -111,6 +114,7 @@ func (u *Updater) Download(ctx context.Context) error {
 		return fmt.Errorf("open the app for writing: %w", err)
 	}
 	_ = file.Close()
+	u.removeLeftovers()
 	if err := u.module.DownloadAndInstall(ctx); err != nil {
 		return fmt.Errorf("download %s: %w", version, err)
 	}
@@ -123,6 +127,26 @@ func (u *Updater) Download(ctx context.Context) error {
 	_ = os.Setenv(versionVariable, version)
 	_ = os.Setenv(stagingVariable, filepath.Dir(bundle))
 	return nil
+}
+
+// removeLeftovers removes the downloads of runs that were killed before they could. It waits for the next download
+// rather than running at the start, when a helper may still be moving one into the app's place.
+func (u *Updater) removeLeftovers() {
+	app := filepath.Dir(filepath.Dir(u.infoPlist))
+	stagings, _ := filepath.Glob(filepath.Join(filepath.Dir(app), stagingPrefix+"*"))
+	for _, staging := range stagings {
+		if holds(staging, filepath.Base(app)) {
+			discard(staging)
+		}
+	}
+}
+
+// holds reports whether the folder keeps a download of the app: other apps built with Wails name theirs the same way.
+func holds(staging, app string) bool {
+	entries, _ := os.ReadDir(staging)
+	return slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
+		return entry.Name() == app || assetRe.MatchString(entry.Name())
+	})
 }
 
 // verify lets through only what may take the app's place. An older release and another app of the same developer carry
@@ -165,7 +189,7 @@ func (u *Updater) Discard() { discard(filepath.Dir(u.module.DownloadedPath())) }
 
 // discard removes a folder the module keeps a download in.
 func discard(staging string) {
-	if strings.HasPrefix(filepath.Base(staging), "wails-update-") {
+	if strings.HasPrefix(filepath.Base(staging), stagingPrefix) {
 		_ = os.RemoveAll(staging) //nolint:gosec // the prefix keeps it to the folders the updater makes
 	}
 }

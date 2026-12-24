@@ -34,7 +34,6 @@ type UpdateStatus struct {
 // minute: a timer stops while the computer sleeps, and the switch for automatic updates may turn on.
 func (s *Service) watchReleases(ctx context.Context) {
 	var checked time.Time
-	isUntried := false
 	for {
 		// The system clock's monotonic reading leaves sleep out.
 		if now := s.deps.Now().Round(0); now.Sub(checked) >= 24*time.Hour {
@@ -44,7 +43,7 @@ func (s *Service) watchReleases(ctx context.Context) {
 				s.deps.Logger.Info("latest release unknown", "error", err)
 				checked = now.Add(-23 * time.Hour)
 			} else {
-				isUntried = true
+				s.isUpdateUntried.Store(true)
 				s.update(func() {
 					// The same release keeps the failure of its installation in view.
 					if !s.release.IsInstalling && s.release.Version != version {
@@ -53,8 +52,9 @@ func (s *Service) watchReleases(ctx context.Context) {
 				})
 			}
 		}
-		if isUntried && s.currentSettings().Preferences.UpdatesAutomatically {
-			isUntried = s.updateAutomatically(ctx)
+		// Taken before the try: the switch may turn off and on again while it runs.
+		if s.currentSettings().Preferences.UpdatesAutomatically && s.isUpdateUntried.Swap(false) && s.updateAutomatically(ctx) {
+			s.isUpdateUntried.Store(true)
 		}
 		select {
 		case <-ctx.Done():
@@ -72,9 +72,9 @@ func (s *Service) updateAutomatically(ctx context.Context) bool {
 		return false
 	}
 	err := s.deps.Updates.Download(ctx)
-	needsPerson := errors.Is(err, update.ErrRefused) || isLocationFailure(err)
-	if err != nil && (ctx.Err() != nil || !needsPerson) {
-		// It passes by itself, as a lost connection does; the next daily check tries again. Quitting ends any step.
+	if err != nil && (ctx.Err() != nil || !needsPerson(err)) {
+		// It passes by itself, as a lost connection does; the next daily check tries again, and so does turning the
+		// switch on. Quitting ends any step.
 		s.deps.Logger.Info("automatic update put off", "version", version, "error", err)
 		s.update(func() { s.release = UpdateStatus{Version: version} })
 		return false
@@ -141,7 +141,14 @@ func (s *Service) InstallUpdate() {
 	}
 	// Quitting waits for the download, which removes what it has on disk.
 	s.polls.Go(func() {
-		if err := s.deps.Updates.Download(s.context()); err != nil {
+		err := s.deps.Updates.Download(s.context())
+		if err == nil || needsPerson(err) {
+			// The automatic update must not repeat it. The person asked for this one, so it goes on unsaved too.
+			if saveErr := s.UpdatePreferences(settings.PreferencesPatch{AttemptedUpdate: &version}); saveErr != nil {
+				s.deps.Logger.Warn("attempted update not saved", "version", version, "error", saveErr)
+			}
+		}
+		if err != nil {
 			s.failUpdate(version, err)
 			return
 		}
@@ -163,6 +170,11 @@ func (s *Service) failUpdate(version string, err error) {
 		failure = errUpdateLocation
 	}
 	s.update(func() { s.release = UpdateStatus{Version: version, Error: FailureOf(failure.withCause(err))} })
+}
+
+// needsPerson tells a failure that another try would only repeat.
+func needsPerson(err error) bool {
+	return errors.Is(err, update.ErrRefused) || isLocationFailure(err)
 }
 
 func isLocationFailure(err error) bool {

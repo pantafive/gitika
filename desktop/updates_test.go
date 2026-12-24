@@ -293,3 +293,60 @@ func TestAttemptedUpdateIsLeftToTheButton(t *testing.T) {
 
 	<-updates.restarted
 }
+
+func TestPressedUpdateIsNotRepeatedByTheAutomaticOne(t *testing.T) {
+	refused := fmt.Errorf("%w: needs a newer macOS", update.ErrRefused)
+	for name, given := range map[string]struct {
+		download, restart error
+		want              string
+	}{
+		"restarted":       {want: newestRelease},
+		"restart failed":  {restart: errors.New("no helper"), want: newestRelease},
+		"refused":         {download: refused, want: newestRelease},
+		"lost connection": {download: errors.New("connection reset")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			updates := readyUpdater()
+			updates.downloadErr, updates.restartErr = given.download, given.restart
+			h := newHarness(t, setup{settings: settings.Default(), updates: updates})
+			h.start(t)
+			h.awaitState(t, isOffered)
+
+			h.service.InstallUpdate()
+
+			if given.download == nil {
+				<-updates.restarted
+			} else {
+				h.awaitState(t, hasFailedUpdate)
+			}
+			saved, _ := h.store.saved()
+			assert.Equal(t, given.want, saved.Preferences.AttemptedUpdate)
+		})
+	}
+}
+
+func TestPressedUpdateInstallsWithUnwritableSettings(t *testing.T) {
+	updates := readyUpdater()
+	h := newHarness(t, setup{settings: settings.Default(), saveErr: errors.New("disk full"), updates: updates})
+	h.start(t)
+	h.awaitState(t, isOffered)
+
+	h.service.InstallUpdate()
+
+	<-updates.restarted
+}
+
+func TestTurningAutomaticUpdatesOffAndOnTriesAgainAfterALostConnection(t *testing.T) {
+	updates := readyUpdater()
+	updates.downloadErr = errors.New("connection reset")
+	h := newHarness(t, setup{settings: automatic(""), updates: updates})
+	h.start(t)
+	time.Sleep(pastQuiet)
+	require.EqualValues(t, 1, updates.downloads.Load())
+
+	require.NoError(t, h.service.UpdatePreferences(settings.PreferencesPatch{UpdatesAutomatically: new(false)}))
+	require.NoError(t, h.service.UpdatePreferences(settings.PreferencesPatch{UpdatesAutomatically: new(true)}))
+
+	time.Sleep(pastQuiet)
+	assert.EqualValues(t, 2, updates.downloads.Load())
+}

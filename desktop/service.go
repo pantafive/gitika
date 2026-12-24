@@ -7,6 +7,7 @@ import (
 	neturl "net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pantafive/gitika/forge"
@@ -190,6 +191,8 @@ type Service struct {
 	// The login item as last read; reading it asks the operating system.
 	launchAtLogin LaunchAtLogin
 	release       UpdateStatus
+	// isUpdateUntried lets the automatic update try the release on offer.
+	isUpdateUntried atomic.Bool
 
 	signIn signInState
 
@@ -322,7 +325,12 @@ func (s *Service) UpdatePreferences(patch settings.PreferencesPatch) error {
 	if err := s.deps.Settings.Save(current); err != nil {
 		return fmt.Errorf("save settings: %w", err)
 	}
-	s.update(func() { s.settings = current })
+	s.update(func() {
+		if current.Preferences.UpdatesAutomatically && !s.settings.Preferences.UpdatesAutomatically {
+			s.isUpdateUntried.Store(true)
+		}
+		s.settings = current
+	})
 	s.agents.setDeliveryMode(current.Preferences.CodexDeliveryMode)
 	s.agents.wakeUp()
 	return nil

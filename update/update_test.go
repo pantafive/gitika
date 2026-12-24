@@ -255,3 +255,31 @@ func TestUnfinishedNamesTheVersionThatDidNotStart(t *testing.T) {
 		})
 	}
 }
+
+func TestDownloadRemovesWhatAKilledRunLeft(t *testing.T) {
+	for name, given := range map[string]struct {
+		folder, file string
+		isKept       bool
+	}{
+		"unpacked":                 {folder: "wails-update-1", file: "Rocket.app/Contents/Info.plist"},
+		"downloaded":               {folder: "wails-update-1", file: "Gitika-1.1.0.zip"},
+		"another app's":            {folder: "wails-update-1", file: "Other.app/Contents/Info.plist", isKept: true},
+		"partly downloaded":        {folder: "wails-update-1", file: ".artifact", isKept: true},
+		"a folder of the person's": {folder: "backup", file: "Rocket.app/Contents/Info.plist", isKept: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, publish(t, release{tag: "v" + newest}), requirement)
+			beside := filepath.Dir(filepath.Dir(filepath.Dir(f.infoPlist)))
+			left := filepath.Join(beside, given.folder, given.file)
+			require.NoError(t, os.MkdirAll(filepath.Dir(left), 0o755))
+			require.NoError(t, os.WriteFile(left, nil, 0o600))
+
+			err := f.updates.Download(t.Context())
+
+			require.Error(t, err, "the published archive is empty")
+			_, err = os.Stat(filepath.Join(beside, given.folder))
+			assert.Equal(t, given.isKept, err == nil)
+			assert.FileExists(t, f.infoPlist)
+		})
+	}
+}
