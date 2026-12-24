@@ -112,6 +112,12 @@ func TestDiscoveryPreservesMissingExecutableAndCancellation(t *testing.T) {
 	})
 }
 
+func TestRepositoryCommandKeepsNoticesOutOfTheAnswer(t *testing.T) {
+	answer, err := runRepositoryCommand(t.Context(), t.TempDir(), "sh", "-c", "echo '[]'; echo 'Update available' >&2")
+	require.NoError(t, err)
+	assert.Equal(t, "[]\n", string(answer))
+}
+
 func TestBugDiscoveryResumesAfterRemoteIsAdded(t *testing.T) {
 	directory := t.TempDir()
 	isolateGit(t, directory)

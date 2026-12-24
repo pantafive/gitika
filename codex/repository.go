@@ -47,11 +47,12 @@ func (r *Repository) Discover(ctx context.Context, directory string) ([]string, 
 		return nil, nil
 	}
 	root, branch := lines[0], lines[1]
-	output, err = r.Run(ctx, root, "git", "remote")
+	output, err = r.Run(ctx, root, "git", "remote", "-v")
 	if err != nil {
 		return nil, fmt.Errorf("discovering this worktree's remotes: %w", err)
 	}
-	if strings.TrimSpace(string(output)) == "" {
+	remotes := string(output)
+	if strings.TrimSpace(remotes) == "" {
 		return nil, nil
 	}
 	key := root + "\n" + branch
@@ -60,6 +61,15 @@ func (r *Repository) Discover(ctx context.Context, directory string) ([]string, 
 		return previous.urls, previous.err
 	}
 	urls, err := r.pullRequest(ctx, root, branch)
+	if err != nil && !strings.Contains(remotes, "github.com") {
+		// gh refuses a repository whose remotes name no GitHub host it knows.
+		var gitLabErr error
+		if urls, gitLabErr = r.mergeRequest(ctx, root, branch); gitLabErr == nil {
+			err = nil
+		} else {
+			err = errors.Join(err, gitLabErr)
+		}
+	}
 	if r.cache == nil {
 		r.cache = map[string]discovery{}
 	}
@@ -105,6 +115,43 @@ func (r *Repository) pullRequest(ctx context.Context, root, branch string) ([]st
 	urls := []string{pulls[0].URL}
 	for _, issue := range pulls[0].ClosingIssuesReferences {
 		urls = append(urls, issue.URL)
+	}
+	return urls, nil
+}
+
+func (r *Repository) mergeRequest(ctx context.Context, root, branch string) ([]string, error) {
+	output, err := r.Run(ctx, root, "glab", "mr", "list", "--source-branch", branch, "--per-page", "2", "--output", "json")
+	if err != nil {
+		return nil, fmt.Errorf("discovering this branch's merge request: %w", err)
+	}
+	var requests []struct {
+		URL           string `json:"web_url"`
+		Number        int    `json:"iid"`
+		SourceProject int    `json:"source_project_id"`
+		TargetProject int    `json:"target_project_id"`
+	}
+	if err := json.Unmarshal(output, &requests); err != nil {
+		return nil, fmt.Errorf("reading merge request discovery: %w", err)
+	}
+	if len(requests) != 1 || requests[0].SourceProject != requests[0].TargetProject {
+		return nil, nil
+	}
+	output, err = r.Run(ctx, root, "glab", "api", fmt.Sprintf("projects/%d/merge_requests/%d/closes_issues?per_page=100", requests[0].TargetProject, requests[0].Number))
+	if err != nil {
+		return nil, fmt.Errorf("discovering the issues this merge request closes: %w", err)
+	}
+	var issues []struct {
+		URL string `json:"web_url"`
+	}
+	if err := json.Unmarshal(output, &issues); err != nil {
+		return nil, fmt.Errorf("reading the issues this merge request closes: %w", err)
+	}
+	urls := []string{requests[0].URL}
+	for _, issue := range issues {
+		// An issue of an external tracker has no page on GitLab.
+		if issue.URL != "" {
+			urls = append(urls, issue.URL)
+		}
 	}
 	return urls, nil
 }

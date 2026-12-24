@@ -100,7 +100,7 @@ func syncContextRegistration() toolRegistration {
 	return toolRegistration{
 		toolDefinition: toolDefinition{
 			Name:        toolSyncContext,
-			Description: "Watch the current branch's open pull request and the issues it closes. Call it once the session's worktree is known, and again after changing worktrees or opening a pull request. Does not read event bodies or modify GitHub.",
+			Description: "Watch the current branch's open pull or merge request and the issues it closes, found with the GitHub CLI or, in a GitLab repository, with glab. Call it once the session's worktree is known, and again after changing worktrees or opening a pull request. Does not read event bodies or modify GitHub or GitLab.",
 			InputSchema: toolInputSchema{
 				Type:       "object",
 				Required:   []string{"cwd"},
