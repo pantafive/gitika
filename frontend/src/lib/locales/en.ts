@@ -182,6 +182,7 @@ export const en = {
   "accounts.empty.body": "Add a GitHub or GitLab account to start.",
   "accounts.synced": "Synced {time}",
   "accounts.syncFailed": "Sync failed",
+  "accounts.experimental": "Experimental",
   "accounts.notSynced": "Not synced yet",
   "accounts.organizationAccess": "Organization access…",
   "accounts.remove": "Remove",
@@ -196,6 +197,7 @@ export const en = {
   "addAccount.scopes.github":
     "Use a classic token with the notifications and repo scopes; fine-grained tokens can't read notifications.",
   "addAccount.scopes.gitlab": "Use a personal access token with the api scope.",
+  "addAccount.gitlab.experimental": "GitLab support is experimental.",
   "addAccount.signedIn": "Signed in as {login}.",
   "addAccount.signedInAgain": "Signed in as {login} again.",
   "addAccount.retry": "Try again",

@@ -1,14 +1,11 @@
 package gitlab
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -28,6 +25,11 @@ const changeFields = workFields + `
 draft conflicts mergedAt
 reviewers(first:20) {nodes {username mergeRequestInteraction {reviewState}} pageInfo {hasNextPage}}
 headPipeline {status updatedAt finishedAt}`
+
+var checksByPipeline = map[string]inbox.Checks{
+	"SUCCESS": inbox.ChecksPassing,
+	"FAILED":  inbox.ChecksFailing,
+}
 
 type workUser struct {
 	Username                string
@@ -91,12 +93,7 @@ func (p workPayload) work(ref inbox.SubjectRef, login string) (attention.Work, e
 		p.Reviewers.applyReviews(&work, login)
 	}
 	if pipeline := p.HeadPipeline; pipeline != nil {
-		switch pipeline.Status {
-		case "SUCCESS":
-			work.Checks = inbox.ChecksPassing
-		case "FAILED":
-			work.Checks = inbox.ChecksFailing
-		}
+		work.Checks = checksByPipeline[pipeline.Status]
 		work.ChecksAt = cmp.Or(pipeline.FinishedAt, pipeline.UpdatedAt)
 		work.ChecksURL = p.WebURL + "/pipelines"
 	}
@@ -300,34 +297,13 @@ func (c *Client) readWork(ctx context.Context, refs []inbox.SubjectRef) (map[inb
 		fmt.Fprintf(&fields, "p%d:project(fullPath:$p%d){target:%s(iid:$n%d){%s}}\n", i, i, field, i, selection)
 	}
 	query := "query(" + strings.Join(declarations, ",") + "){" + fields.String() + "}"
-	body, err := json.Marshal(map[string]any{"query": query, "variables": variables})
-	if err != nil {
-		return nil, err
-	}
-	endpoint := strings.TrimSuffix(strings.TrimRight(c.account.BaseURL, "/"), "/api/v4") + "/api/graphql"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	var response struct {
-		Data   map[string]*struct{ Target *workPayload }
-		Errors []struct{ Message string }
-	}
-	if err := c.doRequest(req, func(resp *http.Response) error {
-		return json.NewDecoder(resp.Body).Decode(&response)
-	}); err != nil {
+	data := map[string]*struct{ Target *workPayload }{}
+	if err := c.graphQL(ctx, query, variables, &data); err != nil {
 		return nil, fmt.Errorf("reading gitlab work: %w", err)
-	}
-	if len(response.Errors) > 0 {
-		return nil, fmt.Errorf("gitlab work: %s", response.Errors[0].Message)
-	}
-	if response.Data == nil {
-		return nil, errors.New("gitlab work returned no data")
 	}
 	result := make(map[inbox.SubjectRef]attention.Work, len(refs))
 	for i, ref := range refs {
-		payload := response.Data[fmt.Sprintf("p%d", i)]
+		payload := data[fmt.Sprintf("p%d", i)]
 		if payload == nil || payload.Target == nil {
 			continue
 		}

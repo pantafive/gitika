@@ -11,10 +11,11 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/pantafive/gitika/forge"
 
-	"github.com/pantafive/gitika/conversation"
 	"github.com/pantafive/gitika/inbox"
 	"github.com/pantafive/gitika/redirect"
 	"github.com/pantafive/gitika/signin"
@@ -35,6 +36,12 @@ type Client struct {
 	// access token in PRIVATE-TOKEN.
 	isOAuth bool
 	http    *http.Client
+
+	mu            sync.Mutex
+	conversations map[string]cachedConversation
+	// commented are the merge requests the viewer commented on, read up to commentedThrough.
+	commented        []string
+	commentedThrough time.Time
 }
 
 func New(account forge.Account, credential signin.Credential, httpClient *http.Client) *Client {
@@ -95,15 +102,6 @@ func (c *Client) Branches(context.Context, []inbox.BranchRef) ([]inbox.Branch, e
 
 func (c *Client) MarkRead(context.Context, string) error {
 	return fmt.Errorf("gitlab: marking a to-do read: %w", forge.ErrUnsupported)
-}
-
-// GitLab discussions can be resolved too, but reading them is not built yet.
-func (c *Client) Conversations(context.Context) ([]conversation.Conversation, error) {
-	return nil, fmt.Errorf("gitlab conversations: %w", forge.ErrUnsupported)
-}
-
-func (c *Client) ResolveThread(context.Context, string) error {
-	return fmt.Errorf("gitlab: resolving a thread: %w", forge.ErrUnsupported)
 }
 
 // GitLab answers 401 both to a rejected token and to a user who may not approve; asking who the token belongs to
@@ -217,5 +215,5 @@ func statusError(resp *http.Response) error {
 
 // To-dos have no read state: the only transition is done.
 func (c *Client) Capabilities() forge.Capabilities {
-	return forge.Capabilities{HasReadState: false, HasHistory: true}
+	return forge.Capabilities{HasReadState: false, HasHistory: true, HasConversations: true}
 }

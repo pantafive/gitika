@@ -250,3 +250,12 @@ test("a filter counts as set once any part of it narrows the stream", () => {
   assert.equal(isFiltered({ ...noFilter(), chips: ["hideBots"] }), true);
   assert.equal(isFiltered({ ...noFilter(), repository: "octo-org/rocket" }), true);
 });
+
+test("an issue and a merge request of one number leave as two rows", () => {
+  const change = departure(5, 5, ["ciFailed"]);
+  const issue = { ...change, item: { ...change.item, subject: "issue" as WorkItem["subject"] } };
+
+  const events = streamOf(sources({ departures: [change, issue] }));
+
+  assert.equal(new Set(events.map((event) => event.key)).size, 2);
+});

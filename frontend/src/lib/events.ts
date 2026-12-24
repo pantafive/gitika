@@ -77,10 +77,10 @@ export function streamOf(
     events.push({ type: "notification", key, account, at: updatedAt, item, cause });
   }
   for (const departure of departures) {
-    const { account, repository, number } = departure.item;
+    const { account, repository, subject, number } = departure.item;
     events.push({
       type: "departure",
-      key: JSON.stringify([account, repository, number, departure.at]),
+      key: JSON.stringify([account, repository, subject, number, departure.at]),
       account,
       at: departure.at,
       departure,

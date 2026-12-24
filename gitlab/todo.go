@@ -33,7 +33,8 @@ var reasonByAction = map[string]inbox.Reason{
 	"merge_train_removed": inbox.ReasonStateChange,
 }
 
-// The body of these to-dos is the note that caused them; for the others it repeats the target.
+// The body of these to-dos is the note that caused them, unless a description or a review did; then, as for the others,
+// it repeats the title of the target.
 var noteActions = map[string]bool{"mentioned": true, "directly_addressed": true, "review_submitted": true}
 
 var eventByAction = map[string]inbox.EventKind{"review_submitted": inbox.EventReviewed}
@@ -115,7 +116,7 @@ func (t todo) notification(account forge.AccountID) inbox.Notification {
 	if event, ok := eventByAction[t.ActionName]; ok {
 		n.Event = event
 	}
-	if noteActions[t.ActionName] {
+	if noteActions[t.ActionName] && t.Body != t.Target.Title {
 		n.Body = t.Body
 		n.Excerpt = markdown.Excerpt(t.Body)
 	}

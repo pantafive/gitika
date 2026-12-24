@@ -52,9 +52,9 @@
   let expanded: Record<string, boolean> = $state({});
   let duration = $derived(prefersReducedMotion.current ? 0 : 200);
 
-  const keyOf = (entry: { account: AccountID; repository: string; number: number }) =>
-    `${entry.account}/${entry.repository}/${entry.number}`;
-  const workKey = (item: WorkItem) => `${keyOf(item)}/${item.subject}`;
+  // GitLab numbers issues and merge requests separately.
+  const keyOf = (entry: Pick<WorkItem, "account" | "repository" | "number" | "subject">) =>
+    `${entry.account}/${entry.repository}/${entry.number}/${entry.subject}`;
 
   let isMultiAccount = $derived(store.state.accounts.length > 1);
   let discussions = $derived(
@@ -140,7 +140,7 @@
 {/snippet}
 
 {#snippet card(status: AccountStatus, item: WorkItem, isWithAgent = false)}
-  {@const key = workKey(item)}
+  {@const key = keyOf(item)}
   {@const discussion = discussions.get(keyOf(item))}
   {@const isExpanded = expanded[key] === true}
   <li class="work-row">
@@ -375,7 +375,7 @@
         {#each byAccount(needs.yourTurn) as { status, entries } (status.account.id)}
           {@render heading(status)}
           <ul class="group">
-            {#each entries as item (workKey(item))}
+            {#each entries as item (keyOf(item))}
               {@render card(status, item)}
             {/each}
           </ul>
@@ -390,7 +390,7 @@
           {#each byAccount(needs.withAgent) as { status, entries } (status.account.id)}
             {@render heading(status)}
             <ul class="group">
-              {#each entries as item (workKey(item))}
+              {#each entries as item (keyOf(item))}
                 {@render card(status, item, true)}
               {/each}
             </ul>
@@ -406,7 +406,7 @@
           {#each byAccount(waiting) as { status, entries } (status.account.id)}
             {@render heading(status)}
             <ul class="group">
-              {#each entries as entry (workKey(entry.item))}
+              {#each entries as entry (keyOf(entry.item))}
                 {@render waitingRow(status, entry)}
               {/each}
             </ul>

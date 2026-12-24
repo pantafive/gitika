@@ -247,7 +247,7 @@ func (s *Service) recordConversations(target *connectedAccount, conversations []
 		// A remark on a card still skipped raises no banner.
 		held := target.skips.Held(target.account, target.shownWork(s.book.filter.Decide), target.visibleDiscussions(s.book.filter.Decide))
 		arrivals = slices.DeleteFunc(arrivals, func(arrival conversation.Arrival) bool {
-			return held[inbox.SubjectRef{Repository: arrival.Discussion.Repository, Subject: inbox.SubjectPullRequest, Number: arrival.Discussion.Number}]
+			return held[arrival.Discussion.Ref()]
 		})
 	})
 	if isSkipGone {

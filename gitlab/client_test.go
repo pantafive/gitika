@@ -788,3 +788,13 @@ func TestTodoDestinationProvenance(t *testing.T) {
 		})
 	}
 }
+
+func TestATitleInPlaceOfANoteIsNotAComment(t *testing.T) {
+	client := newForge(t, serveTodos(t, "["+todoJSON(1, "directly_addressed", "MergeRequest", "richard-roe")+"]"))
+
+	notifications, err := client.Notifications(context.Background(), inbox.Checkpoint{})
+
+	require.NoError(t, err)
+	require.Len(t, notifications, 1)
+	assert.Empty(t, notifications[0].Body+notifications[0].Excerpt)
+}
