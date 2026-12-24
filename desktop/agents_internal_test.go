@@ -48,7 +48,7 @@ func TestAgentWatch_WatcherIsKeptUntilTheTokenChanges(t *testing.T) {
 	assert.Equal(t, &stubWatcher{token: "gho-two"}, renewed)
 }
 
-func TestAccountsOnHost_MatchesWebHostOfGitHubAccounts(t *testing.T) {
+func TestAccountsOnHost_MatchesTheWebHost(t *testing.T) {
 	public := agentAccount{account: forge.Account{ID: "github:api.github.com:jane-doe", Forge: forge.GitHub, BaseURL: "https://api.github.com"}}
 	enterprise := agentAccount{account: forge.Account{ID: "github:github.example.com:jane-doe", Forge: forge.GitHub, BaseURL: "https://github.example.com/api/v3"}}
 	gitlab := agentAccount{account: forge.Account{ID: "gitlab:gitlab.com:jane-doe", Forge: forge.GitLab, BaseURL: "https://gitlab.com/api/v4"}}
@@ -59,12 +59,38 @@ func TestAccountsOnHost_MatchesWebHostOfGitHubAccounts(t *testing.T) {
 	}{
 		{"github.com", []agentAccount{public}},
 		{"github.example.com", []agentAccount{enterprise}},
-		{"gitlab.com", nil},
+		{"gitlab.com", []agentAccount{gitlab}},
+		{"example.com", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.host, func(t *testing.T) {
 			assert.Equal(t, tc.want, accountsOnHost(candidates, tc.host))
 		})
+	}
+}
+
+type typedWatcher struct{ stubWatcher }
+
+func (typedWatcher) LookupTyped(_ context.Context, repository string, number int, topicType watch.TopicType) (watch.WatchedTopic, error) {
+	return watch.WatchedTopic{Topic: watch.Topic{Repository: repository, Number: number, Type: topicType}}, nil
+}
+
+func TestAWatcherThatNeedsTheTypeIsAskedWithIt(t *testing.T) {
+	location := watch.Location{Host: "gitlab.com", Repository: "octo-org/rocket", Number: 5, Type: watch.TopicIssue}
+
+	found, err := lookup(t.Context(), typedWatcher{}, location)
+
+	require.NoError(t, err)
+	assert.Equal(t, watch.TopicIssue, found.Type)
+}
+
+func TestAGitLabRepositoryCannotBeWatchedYet(t *testing.T) {
+	gitlab := agentAccount{account: forge.Account{ID: "gitlab:gitlab.com:jane-doe", Forge: forge.GitLab, BaseURL: "https://gitlab.com/api/v4"}}
+	connection := &agentConnection{watch: &agentWatch{accounts: func() []agentAccount { return []agentAccount{gitlab} }}}
+
+	for _, requested := range []forge.AccountID{"", gitlab.account.ID} {
+		_, err := connection.repositoryAccount("https://gitlab.com/octo-org/rocket", requested)
+		assert.ErrorContains(t, err, "GitHub account")
 	}
 }
 

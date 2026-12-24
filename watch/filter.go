@@ -143,5 +143,5 @@ func (filters Filters) compile() (compiledFilters, error) {
 }
 
 func sameTopic(a, b Topic) bool {
-	return a.Account == b.Account && a.Number == b.Number && strings.EqualFold(a.Repository, b.Repository)
+	return a.Account == b.Account && a.Number == b.Number && strings.EqualFold(a.Repository, b.Repository) && a.Answers(b.Type)
 }

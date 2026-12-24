@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/pantafive/gitika/agentdelivery"
@@ -79,7 +80,9 @@ func (c *agentConnection) repositoryAccount(repositoryURL string, requested forg
 	if err != nil {
 		return "", err
 	}
-	candidates := accountsOnHost(c.watch.accounts(), location.Host)
+	candidates := slices.DeleteFunc(accountsOnHost(c.watch.accounts(), location.Host), func(candidate agentAccount) bool {
+		return candidate.account.Forge != forge.GitHub
+	})
 	if requested != "" {
 		for _, candidate := range candidates {
 			if candidate.account.ID == requested {

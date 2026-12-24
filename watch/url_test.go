@@ -38,6 +38,18 @@ func TestParseURL(t *testing.T) {
 			raw:  "https://github.com/octo-org/rocket/issues/3#issuecomment-1",
 			want: watch.Location{"github.com", "octo-org/rocket", 3, watch.TopicIssue},
 		},
+		"gitlab merge request in nested groups": {
+			raw:  "https://gitlab.com/octo-org/launch/rocket/-/merge_requests/3/diffs#note_1",
+			want: watch.Location{"gitlab.com", "octo-org/launch/rocket", 3, watch.TopicPullRequest},
+		},
+		"gitlab issue": {
+			raw:  "https://gitlab.com/octo-org/rocket/-/issues/3",
+			want: watch.Location{"gitlab.com", "octo-org/rocket", 3, watch.TopicIssue},
+		},
+		"gitlab issue as a work item": {
+			raw:  "https://gitlab.com/octo-org/rocket/-/work_items/3",
+			want: watch.Location{"gitlab.com", "octo-org/rocket", 3, watch.TopicIssue},
+		},
 		"host and repository are lowercased": {
 			raw:  "https://GitHub.com/Octo-Org/Rocket/pull/12",
 			want: watch.Location{"github.com", "octo-org/rocket", 12, watch.TopicPullRequest},
@@ -58,16 +70,12 @@ func TestParseURLRejects(t *testing.T) {
 		raw     string
 		wantErr string
 	}{
-		"gitlab merge request": {
-			raw:     "https://gitlab.com/octo-group/sub/rocket/-/merge_requests/3",
-			wantErr: "GitLab merge requests and issues are not supported yet",
-		},
-		"gitlab issue": {
-			raw:     "https://gitlab.com/octo-group/rocket/-/issues/3",
-			wantErr: "GitLab merge requests and issues are not supported yet",
-		},
 		"commit": {
 			raw:     "https://github.com/octo-org/rocket/commit/a1a1a1a",
+			wantErr: "is not an issue or pull request URL",
+		},
+		"gitlab pipeline": {
+			raw:     "https://gitlab.com/octo-org/rocket/-/pipelines/3",
 			wantErr: "is not an issue or pull request URL",
 		},
 		"repository page": {

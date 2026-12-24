@@ -33,6 +33,12 @@ func NewAccount(kind Kind, baseURL, login string) (Account, error) {
 	return Account{ID: id, Forge: kind, BaseURL: baseURL, Login: login}, nil
 }
 
+// Forge is the kind of forge the account is on, which its ID starts with.
+func (id AccountID) Forge() Kind {
+	kind, _, _ := strings.Cut(string(id), ":")
+	return Kind(kind)
+}
+
 // Address is login@host as people know the account, the way rules name it.
 func (a Account) Address() string {
 	host := a.BaseURL

@@ -441,12 +441,12 @@ func (w *agentWatch) resolve(ctx context.Context, raw string) (watch.WatchedTopi
 	}
 	candidates := accountsOnHost(w.accounts(), location.Host)
 	if len(candidates) == 0 {
-		return watch.WatchedTopic{}, fmt.Errorf("no GitHub account on %s is signed in to Gitika", location.Host)
+		return watch.WatchedTopic{}, fmt.Errorf("no account on %s is signed in to Gitika", location.Host)
 	}
 	var problems []error
 	for _, candidate := range candidates {
 		lookupCtx, cancel := context.WithTimeout(ctx, w.timeout)
-		found, err := w.watcherFor(candidate).Lookup(lookupCtx, location.Repository, location.Number)
+		found, err := lookup(lookupCtx, w.watcherFor(candidate), location)
 		cancel()
 		if err == nil {
 			return found, nil
@@ -456,10 +456,17 @@ func (w *agentWatch) resolve(ctx context.Context, raw string) (watch.WatchedTopi
 	return watch.WatchedTopic{}, fmt.Errorf("look up %s#%d: %w", location.Repository, location.Number, errors.Join(problems...))
 }
 
+func lookup(ctx context.Context, watcher watch.Watcher, location watch.Location) (watch.WatchedTopic, error) {
+	if typed, ok := watcher.(watch.TypedLookup); ok {
+		return typed.LookupTyped(ctx, location.Repository, location.Number, location.Type)
+	}
+	return watcher.Lookup(ctx, location.Repository, location.Number)
+}
+
 func accountsOnHost(candidates []agentAccount, host string) []agentAccount {
 	var matching []agentAccount
 	for _, candidate := range candidates {
-		if candidate.account.Forge == forge.GitHub && strings.EqualFold(webHost(candidate.account), host) {
+		if strings.EqualFold(webHost(candidate.account), host) {
 			matching = append(matching, candidate)
 		}
 	}
@@ -747,7 +754,7 @@ func (c *agentConnection) proposedFilters(request agentwire.Request) (watch.Filt
 		if err != nil {
 			return watch.Filters{}, fmt.Errorf("reading watched URL: %w", err)
 		}
-		if watchedLocation.Host == location.Host && strings.EqualFold(topic.Repository, location.Repository) && topic.Number == location.Number {
+		if watchedLocation.Host == location.Host && strings.EqualFold(topic.Repository, location.Repository) && topic.Number == location.Number && topic.Answers(location.Type) {
 			filters.Topics = replaceTopicFilter(filters.Topics, topic.Topic, request.Filter)
 			return filters, filters.Validate()
 		}
@@ -761,7 +768,7 @@ func (c *agentConnection) unwatch(raw string) error {
 		return err
 	}
 	for _, watched := range c.subscription.List() {
-		if watched.Repository == location.Repository && watched.Number == location.Number {
+		if watched.Repository == location.Repository && watched.Number == location.Number && watched.Answers(location.Type) {
 			c.subscription.Unwatch(watched.Topic)
 			return nil
 		}
@@ -907,7 +914,7 @@ func (s *Service) agentAccounts() []agentAccount {
 	defer s.mu.Unlock()
 	var accounts []agentAccount
 	for _, candidate := range s.accounts {
-		if candidate.account.Forge == forge.GitHub && candidate.provider != nil {
+		if candidate.provider != nil {
 			accounts = append(accounts, agentAccount{account: candidate.account, token: candidate.credential.AccessToken})
 		}
 	}

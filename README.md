@@ -74,7 +74,7 @@ rules:
 
 - github.com: sign in through the browser, or pick a login the GitHub CLI already has. The browser sign-in asks for the `notifications` and `repo` scopes. `repo` is read and write access to all your repositories, and GitHub has no smaller scope that lets an OAuth app read private pull requests.
 - GitHub Enterprise: a classic personal access token with the `notifications` and `repo` scopes (fine-grained tokens cannot read notifications).
-- GitLab, including self-hosted: a personal access token with the `api` scope (`read_api` is enough to read, but not to approve a merge request or resolve a thread). GitLab support is experimental and checked against GitLab CE 19.7. Gitika finds the conversations you take part in through your open merge requests and the mentions and comments of the last 90 days.
+- GitLab, including self-hosted: a personal access token with the `api` scope (`read_api` is enough to read, but not to approve a merge request or resolve a thread). GitLab support is experimental and checked against GitLab CE 19.7. Gitika finds the conversations you take part in through your open merge requests and the mentions and comments of the last 90 days. Coding agents can watch GitLab merge requests and issues by URL; following a repository, an author or an account, and finding the current branch's merge request, work on GitHub only.
 
 Gitika reads the notifications once before it adds an account, so a token that cannot read them is refused. A server address must start with `https://`; plain `http://` works only for a server on this computer.
 

@@ -198,6 +198,9 @@ func main() {
 		AgentSocket:            agentSocket,
 		AgentSessionsDirectory: sessionsDirectory,
 		Watcher: func(account forge.Account, token string) watch.Watcher {
+			if account.Forge == forge.GitLab {
+				return gitlab.NewWatcher(account, token, httpClient)
+			}
 			return github.NewWatcher(account, token, httpClient)
 		},
 		HourlyLimit: github.GraphQLHourlyLimit,

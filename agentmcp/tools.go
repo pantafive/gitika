@@ -67,7 +67,7 @@ func watchToolRegistrations() []toolRegistration {
 				"type":        "array",
 				"items":       map[string]any{"type": "string"},
 				"minItems":    1,
-				"description": "Issue or pull request URLs, such as https://github.com/octo-org/rocket/pull/12 or https://github.com/octo-org/rocket/issues/3",
+				"description": "Issue or pull request URLs, such as https://github.com/octo-org/rocket/pull/12, https://github.com/octo-org/rocket/issues/3 or https://gitlab.com/octo-org/rocket/-/merge_requests/5",
 			},
 		},
 		Required: []string{"urls"},
@@ -76,7 +76,7 @@ func watchToolRegistrations() []toolRegistration {
 		{
 			toolDefinition: toolDefinition{
 				Name: toolWatch,
-				Description: "Watch GitHub issues and pull requests this session's task depends on. New comments, reviews, check results, " +
+				Description: "Watch GitHub issues and pull requests, or GitLab issues and merge requests, this session's task depends on. New comments, reviews, check results, " +
 					"labels, links and state changes arrive through this session's native integration. Pass several URLs at once. " +
 					"The result lists issues a watched pull request closes, so you can decide whether they matter too.",
 				InputSchema: urlsSchema,
@@ -271,7 +271,7 @@ func (s *server) closingSuggestion(ctx context.Context, watched []watch.WatchedT
 	if resp, err := s.link.call(ctx, agentwire.Request{Op: agentwire.OpList}); err == nil && resp.Error == "" {
 		closing = slices.DeleteFunc(closing, func(issue watch.Reference) bool {
 			return slices.ContainsFunc(resp.Topics, func(t watch.WatchedTopic) bool {
-				return strings.EqualFold(t.Repository, issue.Repository) && t.Number == issue.Number
+				return strings.EqualFold(t.Repository, issue.Repository) && t.Number == issue.Number && t.Answers(watch.TopicIssue)
 			})
 		})
 	}

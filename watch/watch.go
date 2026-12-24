@@ -30,9 +30,23 @@ type Topic struct {
 	Type       TopicType       `json:"type"`
 }
 
-// The type stays out: event ids start with this string and must not change.
+// Event ids start with this string and must not change. GitHub numbers issues and pull requests together, so the type
+// stays out; GitLab numbers them apart and writes a merge request as !12.
 func (t Topic) String() string {
+	if t.Type == TopicPullRequest && t.numbersTypesApart() {
+		return fmt.Sprintf("%s!%d", t.Repository, t.Number)
+	}
 	return fmt.Sprintf("%s#%d", t.Repository, t.Number)
+}
+
+func (t Topic) numbersTypesApart() bool {
+	return t.Account.Forge() == forge.GitLab
+}
+
+// Answers tells whether the topic is the one of a type that its number names: on GitHub a number names one topic,
+// whatever type the URL says.
+func (t Topic) Answers(topicType TopicType) bool {
+	return t.Type == topicType || !t.numbersTypesApart()
 }
 
 type Kind = inbox.Kind
@@ -183,6 +197,11 @@ type Watcher interface {
 	Lookup(ctx context.Context, repository string, number int) (WatchedTopic, error)
 	Poll(ctx context.Context, topics []Topic) (Catch, error)
 	Since(ctx context.Context, topics []Topic, since time.Time) (Catch, error)
+}
+
+// TypedLookup is a Watcher of a forge where a number names a topic only together with its type.
+type TypedLookup interface {
+	LookupTyped(ctx context.Context, repository string, number int, topicType TopicType) (WatchedTopic, error)
 }
 
 // Catch is what a read found: the events, the topics it is done with, and what the reads cost. A topic the forge

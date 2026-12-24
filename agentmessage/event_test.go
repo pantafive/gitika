@@ -49,6 +49,15 @@ func TestCodexReviewDetailsAndMissingContext(t *testing.T) {
 	assert.Contains(t, Detailed(e), "### GitHub update\n\nIssue: octo-org/rocket#12")
 }
 
+func TestDetailsNameTheForgeTheTextComesFrom(t *testing.T) {
+	got := Detailed(watch.Event{
+		Kind: watch.KindComment, Summary: "commented", Body: "Why?",
+		Topic: watch.Topic{Account: "gitlab:gitlab.com:jane-doe", Repository: "octo-org/launch/rocket", Number: 5, Type: watch.TopicPullRequest},
+	})
+	assert.Contains(t, got, "PR: octo-org/launch/rocket!5")
+	assert.Contains(t, got, "GitLab content:\n> Why?")
+}
+
 func TestCompactCodexEventsKeepSignalsWithoutQuotedBodies(t *testing.T) {
 	for _, kind := range []watch.Kind{watch.KindReview, watch.KindReviewComment, watch.KindCheckFailed} {
 		t.Run(string(kind), func(t *testing.T) {

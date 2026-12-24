@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pantafive/gitika/forge"
 	"github.com/pantafive/gitika/watch"
 )
 
@@ -80,7 +81,7 @@ func Detailed(e watch.Event) string {
 		b.WriteString("\n")
 	}
 	if e.Body != "" {
-		b.WriteString("\nGitHub content:\n")
+		fmt.Fprintf(&b, "\n%s content:\n", forgeName(e))
 		for line := range strings.Lines(e.Body) {
 			b.WriteString("> " + strings.TrimRight(line, "\r\n") + "\n")
 		}
@@ -88,6 +89,13 @@ func Detailed(e watch.Event) string {
 	fmt.Fprintf(&b, "\nLink: %s\n\nKind: %s\nEvent ID: %s", e.URL, e.Kind, e.ID)
 	b.WriteString(feedbackContent(e.Feedback))
 	return b.String()
+}
+
+func forgeName(e watch.Event) string {
+	if e.Topic.Account.Forge() == forge.GitLab {
+		return "GitLab"
+	}
+	return "GitHub"
 }
 
 func heading(e watch.Event) string {
