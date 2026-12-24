@@ -189,6 +189,19 @@ func TestAQuietConversationIsReadOnce(t *testing.T) {
 	assert.Equal(t, 1, fake.reads)
 }
 
+func TestAConversationThatJustMovedIsReadAgain(t *testing.T) {
+	moved := strings.Replace(valveSubject, "2026-10-12T09:30:00Z", time.Now().Add(-time.Minute).Format(time.RFC3339), 1)
+	fake := &conversationForge{answers: []conversationAnswer{{"authoredMergeRequests", found(moved)}, {"notes(", valve(noNotes)}}}
+	client := fake.client(t)
+
+	for range 2 {
+		_, err := client.Conversations(context.Background())
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, 2, fake.reads)
+}
+
 func TestConversationsFailWholeWhenGitLabRefusesAQuery(t *testing.T) {
 	fake := &conversationForge{answers: []conversationAnswer{
 		{"authoredMergeRequests", found(valveSubject)},

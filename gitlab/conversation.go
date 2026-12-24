@@ -164,14 +164,24 @@ func (p remarksPayload) conversation(account forge.AccountID, subject inbox.Subj
 	return result, nil
 }
 
+// touchInterval is twice the minute in which GitLab moves updatedAt no more than once, whatever comments and approvals
+// follow, which leaves room for its clock and this one to differ.
+const touchInterval = 2 * time.Minute
+
+// isSettled tells whether whatever comes after a read will move updatedAt.
+func isSettled(updatedAt, readAt time.Time) bool {
+	return readAt.Sub(updatedAt) > touchInterval
+}
+
 type cachedConversation struct {
 	updatedAt    time.Time
+	isSettled    bool
 	conversation conversation.Conversation
 }
 
 // needsRead holds while something in the conversation is open: editing or deleting a comment leaves updatedAt alone.
 func (k cachedConversation) needsRead(updatedAt time.Time, viewer string) bool {
-	return !k.updatedAt.Equal(updatedAt) || len(k.conversation.Threads) > 0 || len(k.conversation.Unanswered(viewer)) > 0
+	return !k.isSettled || !k.updatedAt.Equal(updatedAt) || len(k.conversation.Threads) > 0 || len(k.conversation.Unanswered(viewer)) > 0
 }
 
 func (c *Client) Conversations(ctx context.Context) ([]conversation.Conversation, error) {
@@ -391,6 +401,7 @@ func (c *Client) readRemarks(ctx context.Context, subjects []involvedSubject, in
 	for index, subject := range subjects {
 		ids[index] = subject.ID
 	}
+	startedAt := time.Now()
 	data := map[string]*remarksPayload{}
 	query, variables := subjectsQuery(ids, "id iid title webUrl reference(full: true) author { username bot } "+remarksFields, "")
 	if err := c.graphQL(ctx, query, variables, &data); err != nil {
@@ -412,7 +423,9 @@ func (c *Client) readRemarks(ctx context.Context, subjects []involvedSubject, in
 		if err != nil {
 			return err
 		}
-		into[subject.ID] = cachedConversation{updatedAt: subject.UpdatedAt, conversation: read}
+		into[subject.ID] = cachedConversation{
+			updatedAt: subject.UpdatedAt, isSettled: isSettled(subject.UpdatedAt, startedAt), conversation: read,
+		}
 	}
 	return nil
 }
