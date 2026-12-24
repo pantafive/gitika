@@ -15,9 +15,20 @@ func TestParseRepositoryScopeNormalizesAndRejectsThreadLinks(t *testing.T) {
 	scope, err := watch.ParseRepositoryScope(" https://GitHub.com/Octo-Org/Rocket/ ")
 	require.NoError(t, err)
 	assert.Equal(t, watch.RepositoryScope{RepositoryURL: "https://github.com/octo-org/rocket", Repository: "octo-org/rocket"}, scope)
-	for _, raw := range []string{"http://github.com/octo-org/rocket", "https://github.com/octo-org/rocket/issues/7", "https://github.com/octo-org"} {
+	for _, raw := range []string{
+		"http://github.com/octo-org/rocket", "https://github.com/octo-org/rocket/issues/7", "https://github.com/octo-org",
+		"https://github.com/octo-org/..", "https://github.com/%2E/rocket", "https://github.com/octo-org/rocket%3Fstate=all", "https://github.com/octo-org/rocket&x",
+	} {
 		_, err := watch.ParseRepositoryScope(raw)
 		assert.Error(t, err, raw)
+	}
+}
+
+func TestParseRepositoryScopeTakesEveryNameGitHubGives(t *testing.T) {
+	for _, name := range []string{"octo-org/.github", "octo_org/rocket.js", "octo-org/..rocket", "octo-org/-"} {
+		scope, err := watch.ParseRepositoryScope("https://github.com/" + name)
+		require.NoError(t, err)
+		assert.Equal(t, name, scope.Repository)
 	}
 }
 

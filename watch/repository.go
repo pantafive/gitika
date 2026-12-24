@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -27,13 +28,20 @@ type RepositoryScope struct {
 	Repository    string          `json:"repository"`
 }
 
+var pathName = regexp.MustCompile(`^[\w.-]+$`)
+
+// isRepositoryName tells the name of an owner or a repository from what would lead a request elsewhere.
+func isRepositoryName(name string) bool {
+	return pathName.MatchString(name) && name != "." && name != ".."
+}
+
 func ParseRepositoryScope(raw string) (RepositoryScope, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return RepositoryScope{}, fmt.Errorf("parsing repository URL: %w", err)
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(parts) != 2 || !isRepositoryName(parts[0]) || !isRepositoryName(parts[1]) {
 		return RepositoryScope{}, errors.New("repository_url must be https://<GitHub host>/<owner>/<repository>")
 	}
 	u.Host, u.Path = strings.ToLower(u.Host), "/"+strings.ToLower(strings.Join(parts, "/"))
