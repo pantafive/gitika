@@ -247,6 +247,7 @@
 				}
 			]
 		},
+		"confidential": false,
 		"labels": {
 			"nodes": [
 				{
@@ -704,7 +705,8 @@
 		"author": {
 			"username": "sam-lee",
 			"bot": false
-		}
+		},
+		"confidential": false
 	},
 	"mergeRequest": {
 		"id": "gid://gitlab/MergeRequest/18",

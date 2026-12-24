@@ -808,7 +808,20 @@ func TestNotificationsTellAMentionInAnInternalNote(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Len(t, items, 3)
-	assert.Equal(t, []bool{true, false, false}, []bool{items[0].Internal, items[1].Internal, items[2].Internal})
+	assert.Equal(t, []bool{true, false, false}, []bool{items[0].Confidential, items[1].Confidential, items[2].Confidential})
+}
+
+func TestNotificationsTellAMentionInAConfidentialIssue(t *testing.T) {
+	secret := strings.Replace(todoJSON(1, "mentioned", "Issue", "jane-doe"), `"iid": 5`, `"iid": 5, "confidential": true`, 1)
+	secret = strings.Replace(secret, "/merge_requests/5", "/issues/5#note_43", 1)
+	routes := serveTodos(t, "["+secret+"]")
+	routes["POST /api/graphql"] = func(w http.ResponseWriter, _ *http.Request) { writeBody(t, w, `{"data":{"n0":{"internal":false}}}`) }
+
+	items, err := newForge(t, routes).Notifications(t.Context(), inbox.Checkpoint{})
+
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.True(t, items[0].Confidential, "the note itself is not an internal one")
 }
 
 func TestATitleInPlaceOfANoteIsNotAComment(t *testing.T) {

@@ -76,6 +76,8 @@ type todo struct {
 		State    string    `json:"state"`
 		MergedAt time.Time `json:"merged_at"`
 		ClosedAt time.Time `json:"closed_at"`
+
+		Confidential bool `json:"confidential"`
 	} `json:"target"`
 	TargetURL string    `json:"target_url"`
 	State     string    `json:"state"`
@@ -102,6 +104,7 @@ func (t todo) notification(account forge.AccountID) inbox.Notification {
 		UpdatedAt:     t.UpdatedAt,
 		ClosedAt:      t.closedAt(),
 		Read:          t.State == todoDone,
+		Confidential:  t.Target.Confidential,
 	}
 	if t.Project != nil {
 		n.Repository = t.Project.PathWithNamespace

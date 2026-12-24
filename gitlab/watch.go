@@ -29,7 +29,7 @@ const (
 
 const headFields = `title webUrl state updatedAt author { username bot } notes(last: 1) { nodes { id } }`
 
-const issueHeadFields = headFields + ` labels { nodes { title } }`
+const issueHeadFields = headFields + ` confidential labels { nodes { title } }`
 
 const mergeRequestHeadFields = headFields + ` conflicts mergeStatusEnum diffHeadSha headPipeline { id path status finishedAt
   jobs(statuses: [FAILED], retried: false, first: 20) { nodes { id name finishedAt webPath allowFailure } } }`
@@ -68,8 +68,9 @@ type topicHead struct {
 	Author               *noteAuthor
 	Notes                struct{ Nodes []struct{ ID string } }
 	Labels               struct{ Nodes []struct{ Title string } }
+	Confidential         bool
 	Conflicts            bool
-	MergeStatusEnum      string
+	MergeStatusEnum      mergeStatus
 	DiffHeadSha          string
 	HeadPipeline         struct {
 		ID, Path, Status string
@@ -120,7 +121,7 @@ func (n notePayload) event(topic watch.Topic) (watch.Event, bool) {
 			event.Path, event.Line = n.Position.FilePath, cmp.Or(n.Position.NewLine, n.Position.OldLine)
 		}
 		if n.Internal {
-			event.Summary += " " + watch.InternalRemark
+			event.Summary += watch.ConfidentialMark
 		}
 		return event, true
 	}
@@ -333,9 +334,12 @@ func (w *Watcher) read(
 				catch.Read = append(catch.Read, topic)
 				continue
 			}
-			if err := w.checkMerge(ctx, topic, &head); err != nil {
-				problems = append(problems, fmt.Errorf("asking whether %s can be merged: %w", topic, err))
+			if head.State == "opened" && head.MergeStatusEnum.isUnknown() {
+				if err := w.client.checkMerge(ctx, topic.Repository, topic.Number); err != nil {
+					problems = append(problems, err)
+				}
 			}
+			head.MergeStatusEnum = ""
 			events, err := changes(topic, head)
 			if err != nil {
 				problems = append(problems, fmt.Errorf("reading what happened on %s: %w", topic, err))
@@ -346,18 +350,6 @@ func (w *Watcher) read(
 		}
 	}
 	return catch, errors.Join(problems...)
-}
-
-// checkMerge has GitLab look for merge conflicts, which it does only when somebody opens the merge request, here or in
-// its REST API. A later poll reads the result. DetailedMergeStatus would name a conflict that a push has just resolved.
-func (w *Watcher) checkMerge(ctx context.Context, topic watch.Topic, head *topicHead) error {
-	isUnchecked := head.State == "opened" && (head.MergeStatusEnum == "UNCHECKED" || head.MergeStatusEnum == "CANNOT_BE_MERGED_RECHECK")
-	head.MergeStatusEnum = ""
-	if !isUnchecked {
-		return nil
-	}
-	_, err := w.client.getJSON(ctx, topicPath(topic), nil, &struct{}{})
-	return err
 }
 
 // changes returns the events the previous snapshot has not seen, oldest first, and the snapshot that has.
@@ -379,6 +371,9 @@ func (w *Watcher) changes(ctx context.Context, topic watch.Topic, head topicHead
 		// A conflict is dated by this computer, whose clock may be behind the server's.
 		if previous.seen[event.ID] || event.Kind != watch.KindConflict && !event.At.After(previous.since) {
 			continue
+		}
+		if head.Confidential && !strings.HasSuffix(event.Summary, watch.ConfidentialMark) {
+			event.Summary += watch.ConfidentialMark
 		}
 		event.ID = topic.String() + ":" + event.ID
 		event.Topic, event.Author = topic, head.Author.actor()

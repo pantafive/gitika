@@ -87,7 +87,7 @@ func (w *agentWatch) publishRequests(account forge.Account, work []attention.Wor
 		}
 		request := watch.AddressedRequest{
 			Repository: item.Repository, Subject: item.Subject, Number: item.Number,
-			Title: item.Title, URL: item.URL, Author: forge.Actor{Login: item.Author},
+			Title: item.Title, URL: item.URL, Author: forge.Actor{Login: item.Author}, Confidential: item.Confidential,
 		}
 		if item.Review == inbox.Present && item.Subject == inbox.SubjectPullRequest {
 			request.Kind = watch.KindReviewRequested

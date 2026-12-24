@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -21,14 +20,24 @@ const workBatchSize = 5
 const workFields = `iid title webUrl state closedAt updatedAt author {username}
 assignees(first:20) {nodes {username} pageInfo {hasNextPage}}`
 
+const issueFields = workFields + ` confidential`
+
 const changeFields = workFields + `
-draft conflicts mergedAt
+draft conflicts mergeStatusEnum mergedAt
 reviewers(first:20) {nodes {username mergeRequestInteraction {reviewState}} pageInfo {hasNextPage}}
 headPipeline {status updatedAt finishedAt}`
 
 var checksByPipeline = map[string]inbox.Checks{
 	"SUCCESS": inbox.ChecksPassing,
 	"FAILED":  inbox.ChecksFailing,
+}
+
+// mergeStatus tells whether GitLab has looked for merge conflicts. DetailedMergeStatus would name a conflict that a push
+// has just resolved.
+type mergeStatus string
+
+func (s mergeStatus) isUnknown() bool {
+	return s == "UNCHECKED" || s == "CHECKING" || s == "CANNOT_BE_MERGED_RECHECK"
 }
 
 type workUser struct {
@@ -65,6 +74,8 @@ type workPayload struct {
 	Author                    workUser
 	Assignees, Reviewers      *workUsers
 	Draft, Conflicts          bool
+	MergeStatusEnum           mergeStatus
+	Confidential              bool
 	HeadPipeline              *struct {
 		Status                string
 		UpdatedAt, FinishedAt time.Time
@@ -84,10 +95,13 @@ func (p workPayload) work(ref inbox.SubjectRef, login string) (attention.Work, e
 			Closed: state == "closed" || state == "merged", ClosedAt: cmp.Or(p.MergedAt, p.ClosedAt),
 			Assigned: p.Assignees.relation(login),
 		},
-		Draft: p.Draft, Conflicts: inbox.Absent,
+		Draft: p.Draft, Conflicts: inbox.Absent, Confidential: p.Confidential,
 	}
-	if p.Conflicts {
+	switch {
+	case p.Conflicts:
 		work.Conflicts = inbox.Present
+	case !work.Closed && p.MergeStatusEnum.isUnknown():
+		work.Conflicts = inbox.Unknown
 	}
 	if p.Reviewers != nil {
 		p.Reviewers.applyReviews(&work, login)
@@ -140,9 +154,27 @@ func (c *Client) Work(ctx context.Context) ([]attention.Work, error) {
 		if len(items) != len(batch) {
 			return nil, errors.New("some discovered gitlab work is inaccessible")
 		}
-		result = append(result, slices.Collect(maps.Values(items))...)
+		for ref, item := range items {
+			isOwn := strings.EqualFold(item.Author, c.account.Login) || item.Assigned == inbox.Present
+			if isOwn && item.Conflicts == inbox.Unknown {
+				if err := c.checkMerge(ctx, ref.Repository, ref.Number); err != nil {
+					return nil, err
+				}
+			}
+			result = append(result, item)
+		}
 	}
 	return result, nil
+}
+
+// checkMerge has GitLab look for merge conflicts, which it does only when somebody opens the merge request, here or in
+// its REST API. A later read has the result.
+func (c *Client) checkMerge(ctx context.Context, repository string, number int) error {
+	path := fmt.Sprintf("/projects/%s/merge_requests/%d", url.PathEscape(repository), number)
+	if _, err := c.getJSON(ctx, path, nil, &struct{}{}); err != nil {
+		return fmt.Errorf("asking whether %s!%d can be merged: %w", repository, number, err)
+	}
+	return nil
 }
 
 func (c *Client) SubjectStates(ctx context.Context, refs []inbox.SubjectRef) (map[inbox.SubjectRef]inbox.SubjectState, error) {
@@ -290,7 +322,7 @@ func (c *Client) readWork(ctx context.Context, refs []inbox.SubjectRef) (map[inb
 		variables[fmt.Sprintf("p%d", i)] = ref.Repository
 		variables[fmt.Sprintf("n%d", i)] = strconv.Itoa(ref.Number)
 		declarations = append(declarations, fmt.Sprintf("$p%d:ID!,$n%d:String!", i, i))
-		field, selection := "issue", workFields
+		field, selection := "issue", issueFields
 		if ref.Subject == inbox.SubjectPullRequest {
 			field, selection = "mergeRequest", changeFields
 		}

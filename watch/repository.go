@@ -115,6 +115,8 @@ type RepositoryThread struct {
 	Own       bool        `json:"own"`
 	Draft     bool        `json:"draft"`
 	CreatedAt time.Time   `json:"createdAt"`
+	// Confidential is true for a confidential issue on GitLab.
+	Confidential bool `json:"confidential,omitempty"`
 }
 
 // RepositoryReader lists the newest threads of a repository down to the marks. Without marks it reads only
@@ -170,6 +172,9 @@ func (t RepositoryThread) event(scope RepositoryScope) Event {
 		if t.Draft {
 			summary = "opened a draft pull request"
 		}
+	}
+	if t.Confidential {
+		summary += ConfidentialMark
 	}
 	return Event{
 		ID: topic.String() + ":" + string(KindOpened) + ":" + t.ID, Kind: KindOpened, Topic: topic,

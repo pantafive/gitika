@@ -234,7 +234,23 @@ func TestPollTellsAnInternalNote(t *testing.T) {
 	events := poll(t, watcher, valveMR)
 
 	require.Len(t, events, 1)
-	assert.Equal(t, "commented in an internal note, visible to project members only", events[0].Summary)
+	assert.Equal(t, "commented (confidential, visible to project members only)", events[0].Summary)
+}
+
+func TestPollMarksWhateverHappensOnAConfidentialIssue(t *testing.T) {
+	fake, watcher := newWatchForge(t)
+	fake.issueHead = headJSON("issueHead", 0, changes{"confidential": true})
+	poll(t, watcher, valveIssue)
+	fake.issueHead = headJSON("issueHead", 10, changes{"confidential": true})
+	fake.notes = []string{watchedNote("1", "sam-lee", "comment", nil), watchedNote("2", "sam-lee", "internal comment", nil)}
+	fake.states = []string{changeJSON("stateEvents.closed", 7, 11)}
+
+	var summaries []string
+	for _, event := range poll(t, watcher, valveIssue) {
+		summaries = append(summaries, event.Summary)
+	}
+
+	assert.Equal(t, []string{"commented" + watch.ConfidentialMark, "commented" + watch.ConfidentialMark, "closed" + watch.ConfidentialMark}, summaries)
 }
 
 func TestPollAsksGitLabToLookForConflictsOnlyWhereItHasNot(t *testing.T) {

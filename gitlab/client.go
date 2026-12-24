@@ -96,7 +96,7 @@ func (c *Client) Notifications(ctx context.Context, checkpoint inbox.Checkpoint)
 	return notifications, c.markInternal(ctx, notifications)
 }
 
-// markInternal asks which mentions stand in internal notes, which a to-do does not tell.
+// markInternal finds the mentions in internal notes, which a to-do does not tell.
 func (c *Client) markInternal(ctx context.Context, notifications []inbox.Notification) error {
 	for batch := range slices.Chunk(notifications, noteBatchSize) {
 		var query strings.Builder
@@ -114,7 +114,7 @@ func (c *Client) markInternal(ctx context.Context, notifications []inbox.Notific
 		}
 		for i := range batch {
 			if note := data["n"+strconv.Itoa(i)]; note != nil {
-				batch[i].Internal = note.Internal
+				batch[i].Confidential = batch[i].Confidential || note.Internal
 			}
 		}
 	}

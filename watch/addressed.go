@@ -159,8 +159,8 @@ func (s AddressedScope) mention(n inbox.Notification, login string) (Event, bool
 	default:
 		return Event{}, false
 	}
-	if n.Internal {
-		summary += " " + InternalRemark
+	if n.Confidential {
+		summary += ConfidentialMark
 	}
 	return Event{
 		ID:   topic.String() + ":" + string(KindMentioned) + ":" + n.ID + ":" + strconv.FormatInt(n.UpdatedAt.Unix(), 10),
@@ -206,6 +206,8 @@ type AddressedRequest struct {
 	Title      string
 	URL        string
 	Author     forge.Actor
+	// Confidential is true for a confidential issue on GitLab.
+	Confidential bool
 }
 
 // Requested compares the account's current review requests and assignments, read at a time, with the known ones and
@@ -236,6 +238,9 @@ func (w *AddressedWatch) Requested(current []AddressedRequest, login string, at 
 		summary := "requested your review"
 		if r.Kind == KindAssigned {
 			summary = "assigned you"
+		}
+		if r.Confidential {
+			summary += ConfidentialMark
 		}
 		// The forge's lists do not say who asked, and the subject's author is a guess.
 		events = append(events, Event{

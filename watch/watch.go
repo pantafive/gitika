@@ -47,8 +47,9 @@ func (t Topic) Answers(topicType TopicType) bool {
 
 type Kind = inbox.Kind
 
-// InternalRemark follows the summary of an event whose text must not be repeated in public.
-const InternalRemark = "in an internal note, visible to project members only"
+// ConfidentialMark ends the summary of an event of a confidential issue or an internal note, whose text must not be
+// repeated in public.
+const ConfidentialMark = " (confidential, visible to project members only)"
 
 const (
 	KindComment         = inbox.KindComment

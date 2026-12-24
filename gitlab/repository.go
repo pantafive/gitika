@@ -15,14 +15,14 @@ type repositoryThread struct {
 	ID, IID, WebURL, Title, Description, State string
 	CreatedAt                                  time.Time
 	Author                                     *noteAuthor
-	Draft                                      bool
+	Draft, Confidential                        bool
 }
 
 // ReadRepository reads the newest threads down to the marks.
 func (w *Watcher) ReadRepository(ctx context.Context, scope watch.RepositoryScope, marks *watch.RepositoryMarks) (watch.RepositoryRead, error) {
 	const fields = `id iid webUrl title description state createdAt author { username bot }`
 	var read watch.RepositoryRead
-	issues := threadList{project: scope.Repository, field: "issues", fields: fields}
+	issues := threadList{project: scope.Repository, field: "issues", fields: fields + " confidential"}
 	if err := w.readNewest(ctx, issues, watch.TopicIssue, marks, &read); err != nil {
 		return read, fmt.Errorf("listing issues of %s: %w", scope.Repository, err)
 	}
@@ -59,7 +59,7 @@ func (w *Watcher) readNewest(
 			author := node.Author.actor()
 			read.Threads = append(read.Threads, watch.RepositoryThread{
 				ID: node.ID, Type: kind, Number: number, URL: node.WebURL, Title: node.Title, Body: node.Description, State: threadState(node.State),
-				Author: author, Own: strings.EqualFold(author.Login, w.client.account.Login), Draft: node.Draft, CreatedAt: node.CreatedAt,
+				Author: author, Own: strings.EqualFold(author.Login, w.client.account.Login), Draft: node.Draft, CreatedAt: node.CreatedAt, Confidential: node.Confidential,
 			})
 		}
 		if marks == nil || !page.PageInfo.HasNextPage {

@@ -53,7 +53,7 @@ func TestAToDoForAMentionIsAMention(t *testing.T) {
 	}
 
 	internal := toDo("1", "octo-org/launch/rocket", "directly_addressed", 5)
-	internal.Internal = true
+	internal.Confidential = true
 	events := subscription.Mentions([]inbox.Notification{
 		internal, toDo("2", "octo-org/launch/rocket", "mentioned", 5),
 		toDo("3", "octo-org/launch/rocket", "assigned", 6), toDo("4", "octo-org/launchpad", "mentioned", 7),
@@ -61,7 +61,7 @@ func TestAToDoForAMentionIsAMention(t *testing.T) {
 
 	require.Len(t, events, 2)
 	assert.Equal(t, "octo-org/launch/rocket!5", events[0].Topic.String())
-	assert.Equal(t, "mentioned you in an internal note, visible to project members only", events[0].Summary)
+	assert.Equal(t, "mentioned you (confidential, visible to project members only)", events[0].Summary)
 	assert.Equal(t, "mentioned you", events[1].Summary)
 }
 
@@ -69,11 +69,12 @@ func TestARequestOnAMergeRequestIsNotTheOneOnTheIssueOfItsNumber(t *testing.T) {
 	subscription := watch.AddressedWatch{Scope: watch.AddressedScope{Account: janeOnGitLab}}
 	mergeRequest := request(watch.KindAssigned, 7)
 	issue := mergeRequest
-	issue.Subject = inbox.SubjectIssue
+	issue.Subject, issue.Confidential = inbox.SubjectIssue, true
 	subscription.Requested([]watch.AddressedRequest{mergeRequest}, "jane-doe", mentionedAt)
 
 	events := subscription.Requested([]watch.AddressedRequest{mergeRequest, issue}, "jane-doe", mentionedAt.Add(time.Minute))
 
 	require.Len(t, events, 1)
 	assert.Equal(t, watch.TopicIssue, events[0].Topic.Type)
+	assert.Equal(t, "assigned you (confidential, visible to project members only)", events[0].Summary)
 }

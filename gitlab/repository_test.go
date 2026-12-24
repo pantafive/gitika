@@ -93,6 +93,19 @@ func TestReadRepositoryRecordsTheNewestThreadsFirst(t *testing.T) {
 	assert.Len(t, fake.queries, 2)
 }
 
+func TestReadRepositoryTellsAConfidentialIssue(t *testing.T) {
+	fake, watcher := newProjectForge(t)
+	secret := recorded("issue", changes{"iid": "9", "createdAt": at(0), "confidential": true})
+	fake.pages = [][2]string{{"issues(", pageJSON("", secret, threadJSON("issue", 8, "sam-lee", "opened"))}, {"mergeRequests(", pageJSON("")}}
+
+	read, err := watcher.ReadRepository(t.Context(), rocketScope, &watch.RepositoryMarks{Issue: 7})
+	require.NoError(t, err)
+
+	events, _ := read.Opened(rocketScope, watch.RepositoryMarks{Issue: 7})
+	require.Len(t, events, 2)
+	assert.Equal(t, []string{"opened an issue", "opened an issue" + watch.ConfidentialMark}, []string{events[0].Summary, events[1].Summary})
+}
+
 func TestReadRepositoryReadsDownToTheMarks(t *testing.T) {
 	fake, watcher := newProjectForge(t)
 	fake.pages = [][2]string{
