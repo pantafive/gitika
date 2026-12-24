@@ -25,10 +25,10 @@ func (c *Client) graphQL(ctx context.Context, query string, variables map[string
 		return fmt.Errorf("building gitlab query: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	var response struct {
-		Data   json.RawMessage
+	response := struct {
+		Data   any
 		Errors []struct{ Message string }
-	}
+	}{Data: out}
 	if err := c.doRequest(req, func(resp *http.Response) error {
 		return json.NewDecoder(resp.Body).Decode(&response)
 	}); err != nil {
@@ -37,11 +37,8 @@ func (c *Client) graphQL(ctx context.Context, query string, variables map[string
 	if len(response.Errors) > 0 {
 		return &forge.RefusalError{Message: response.Errors[0].Message}
 	}
-	if len(response.Data) == 0 || string(response.Data) == "null" {
+	if response.Data == nil {
 		return errors.New("gitlab returned no data")
-	}
-	if err := json.Unmarshal(response.Data, out); err != nil {
-		return fmt.Errorf("decoding gitlab query: %w", err)
 	}
 	return nil
 }

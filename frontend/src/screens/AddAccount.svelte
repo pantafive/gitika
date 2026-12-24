@@ -18,7 +18,7 @@
 
   const forges = [
     { value: Forge.GitHub, label: "GitHub" },
-    { value: Forge.GitLab, label: "GitLab" },
+    { value: Forge.GitLab, label: t("addAccount.gitlab") },
   ];
 
   const scopes: Record<Forge, Key> = {
@@ -132,9 +132,6 @@
   {:else}
     <GitHubCLILogins onadded={onclose} />
     <Segmented stretch label={t("addAccount.forge")} options={forges} bind:value={forge} />
-    {#if forge === Forge.GitLab}
-      <p class="experimental">{t("addAccount.gitlab.experimental")}</p>
-    {/if}
 
     {#if canSignIn}
       <div class="help-label sign-in-row">
@@ -278,12 +275,6 @@
 
   .sign-in-row {
     margin-top: 20px;
-  }
-
-  .experimental {
-    margin: 10px 0 0;
-    color: var(--label-secondary);
-    font: var(--type-secondary);
   }
 
   .centered {

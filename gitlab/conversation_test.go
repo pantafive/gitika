@@ -2,7 +2,7 @@ package gitlab_test
 
 import (
 	"context"
-	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -27,7 +27,6 @@ const (
 type conversationForge struct {
 	events  string
 	answers []conversationAnswer
-	reads   int
 }
 
 type conversationAnswer struct{ query, body string }
@@ -40,24 +39,12 @@ func (f *conversationForge) client(t *testing.T) *gitlab.Client {
 			writeBody(t, w, "["+f.events+"]")
 		},
 		"POST /api/graphql": func(w http.ResponseWriter, r *http.Request) {
-			var request struct {
-				Query     string
-				Variables map[string]string
-			}
-			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
+			sent, err := io.ReadAll(r.Body)
+			if !assert.NoError(t, err) {
 				return
 			}
-			if strings.Contains(request.Query, "notes(") {
-				f.reads++
-			}
-			sent := request.Query
-			var sentSb54 strings.Builder
-			for _, value := range request.Variables {
-				sentSb54.WriteString(" " + value)
-			}
-			sent += sentSb54.String()
 			for _, answer := range f.answers {
-				if strings.Contains(sent, answer.query) {
+				if strings.Contains(string(sent), answer.query) {
 					writeBody(t, w, answer.body)
 					return
 				}
@@ -71,12 +58,12 @@ func found(nodes string) string {
 	return `{"data":{"currentUser":{"found":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[` + nodes + `]}}}}`
 }
 
-const valveSubject = `{"id":"gid://gitlab/MergeRequest/31","state":"opened","updatedAt":"2026-10-12T09:30:00Z","headPipeline":{"status":"FAILED"}}`
+const valveSubject = `{"id":"gid://gitlab/MergeRequest/31","state":"opened"}`
 
 func valve(notes string) string {
 	return `{"data":{"s0":{"id":"gid://gitlab/MergeRequest/31","iid":"12","title":"Tune fuel valve timings",
 		"webUrl":"https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/12","reference":"octo-org/launch/rocket!12",
-		"author":{"username":"jane-doe","bot":false},"notes":` + notes + `}}}`
+		"author":{"username":"jane-doe","bot":false},"headPipeline":{"status":"FAILED"},"notes":` + notes + `}}}`
 }
 
 func noteJSON(id, body, createdAt, discussion string) string {
@@ -128,7 +115,7 @@ func TestConversationsSplitThreadsFromCommentsAndLeaveOutResolvedThreads(t *test
 
 func TestAThreadOfAnIssueCountsAmongItsComments(t *testing.T) {
 	fake := &conversationForge{answers: []conversationAnswer{
-		{"todos(", found(`{"createdAt":"` + time.Now().Format(time.RFC3339) + `","targetEntity":{"id":"gid://gitlab/Issue/9","state":"opened","updatedAt":"2026-10-12T09:30:00Z"}}`)},
+		{"todos(", found(`{"createdAt":"` + time.Now().Format(time.RFC3339) + `","targetEntity":{"id":"gid://gitlab/Issue/9","state":"opened"}}`)},
 		{"issue(id:", `{"data":{"s0":{"id":"gid://gitlab/Issue/9","iid":"5","title":"Fuel gauge drifts","webUrl":"https://gitlab.example.com/i/5",
 			"reference":"octo-org/rocket#5","author":{"username":"sam-lee"},"notes":` + notes(
 			noteJSON("1", "@jane-doe look", "2026-10-12T09:01:00Z", `{"id":"gid://gitlab/Discussion/a","resolvable":true,"resolved":false}`)) + `}}}`},
@@ -149,7 +136,7 @@ func TestConversationsFindOpenMergeRequestsTheViewerCommentedOn(t *testing.T) {
 		events: `{"note":{"notable_id":31,"notable_type":"MergeRequest"}},{"note":{"notable_id":32,"notable_type":"MergeRequest"}},{"note":{"notable_id":9,"notable_type":"Issue"}}`,
 		answers: []conversationAnswer{
 			{"notes(", valve(noNotes)},
-			{"mergeRequest(id:", `{"data":{"s0":` + valveSubject + `,"s1":{"id":"gid://gitlab/MergeRequest/32","state":"merged","updatedAt":"2026-10-12T09:30:00Z"}}}`},
+			{"mergeRequest(id:", `{"data":{"s0":` + valveSubject + `,"s1":{"id":"gid://gitlab/MergeRequest/32","state":"merged"}}}`},
 		},
 	}
 
@@ -174,32 +161,6 @@ func TestConversationsReadEveryPageOfComments(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, conversations, 1)
 	assert.Equal(t, []conversation.Remark{remark("1", "One", 1), remark("2", "Two", 2)}, conversations[0].Comments)
-}
-
-func TestAQuietConversationIsReadOnce(t *testing.T) {
-	fake := &conversationForge{answers: []conversationAnswer{{"authoredMergeRequests", found(valveSubject)}, {"notes(", valve(noNotes)}}}
-	client := fake.client(t)
-
-	for range 2 {
-		conversations, err := client.Conversations(context.Background())
-		require.NoError(t, err)
-		require.Len(t, conversations, 1)
-	}
-
-	assert.Equal(t, 1, fake.reads)
-}
-
-func TestAConversationThatJustMovedIsReadAgain(t *testing.T) {
-	moved := strings.Replace(valveSubject, "2026-10-12T09:30:00Z", time.Now().Add(-time.Minute).Format(time.RFC3339), 1)
-	fake := &conversationForge{answers: []conversationAnswer{{"authoredMergeRequests", found(moved)}, {"notes(", valve(noNotes)}}}
-	client := fake.client(t)
-
-	for range 2 {
-		_, err := client.Conversations(context.Background())
-		require.NoError(t, err)
-	}
-
-	assert.Equal(t, 2, fake.reads)
 }
 
 func TestConversationsFailWholeWhenGitLabRefusesAQuery(t *testing.T) {

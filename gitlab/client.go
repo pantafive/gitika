@@ -37,8 +37,7 @@ type Client struct {
 	isOAuth bool
 	http    *http.Client
 
-	mu            sync.Mutex
-	conversations map[string]cachedConversation
+	mu sync.Mutex
 	// commented are the merge requests the viewer commented on, read up to commentedThrough.
 	commented        []string
 	commentedThrough time.Time

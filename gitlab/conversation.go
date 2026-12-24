@@ -3,7 +3,6 @@ package gitlab
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -21,32 +20,20 @@ const (
 	// GitLab has no search for what a person commented on or was mentioned in; the person's own comments and mention
 	// to-dos of this period stand in for it.
 	involvementPeriod = 90 * 24 * time.Hour
-	// The server's time zone decides the day an event belongs to.
-	involvementOverlap = 48 * time.Hour
-	maxCommentPages    = 20
-	// GitLab refuses a query above 250 points of complexity; a merge request costs about 6 points and its comments 53.
-	subjectBatchSize = 25
-	remarksBatchSize = 3
-	mergeRequestType = "MergeRequest"
-	globalIDPrefix   = "gid://gitlab/"
-	stateOpened      = "opened"
+	// GitLab refuses a query above 250 points of complexity; the state of a merge request costs 6 and its comments 57.
+	stateBatchSize     = 25
+	remarksBatchSize   = 4
+	mergeRequestPrefix = "gid://gitlab/MergeRequest/"
 )
 
-const mergeRequestFields = `id state updatedAt headPipeline { status }`
+const involvementQuery = `{ currentUser { found: %s(%s, first: 100, after: %q) { pageInfo { hasNextPage endCursor } nodes { %s } } } }`
 
-const mentionsQuery = `query($after: String) { currentUser { found: todos(
-  action: [mentioned, directly_addressed], state: [pending, done], type: [MERGEREQUEST, ISSUE], sort: CREATED_DESC, first: 100, after: $after
-) { pageInfo { hasNextPage endCursor } nodes { createdAt targetEntity {
-  ... on MergeRequest { ` + mergeRequestFields + ` } ... on Issue { id state updatedAt }
-} } } } }`
+const mentionFilter = `action: [mentioned, directly_addressed], state: [pending, done], type: [MERGEREQUEST, ISSUE], sort: CREATED_DESC`
 
-var openMergeRequests = []string{"authoredMergeRequests", "assignedMergeRequests", "reviewRequestedMergeRequests"}
+const mentionFields = `createdAt targetEntity { ... on MergeRequest { id state } ... on Issue { id state } }`
 
-const openMergeRequestsQuery = `query($after: String) { currentUser { found: %s(state: opened, first: 100, after: $after) {
-  pageInfo { hasNextPage endCursor } nodes { ` + mergeRequestFields + ` }
-} } }`
-
-const remarksFields = `notes(filter: ONLY_COMMENTS, first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes {
+const remarksFields = `id iid title webUrl reference(full: true) author { username bot }
+notes(filter: ONLY_COMMENTS, first: 100, after: %q) { pageInfo { hasNextPage endCursor } nodes {
   id url body createdAt author { username bot } position { filePath newLine oldLine }
   discussion { id resolvable resolved } userPermissions { resolveNote }
 } }`
@@ -58,23 +45,7 @@ type pageInfo struct {
 	EndCursor   string
 }
 
-// involvedSubject is a merge request or an issue the viewer may have the next word in.
-type involvedSubject struct {
-	ID, State    string
-	UpdatedAt    time.Time
-	HeadPipeline *struct{ Status string }
-}
-
-func (s involvedSubject) isMergeRequest() bool {
-	return strings.HasPrefix(s.ID, globalIDPrefix+mergeRequestType+"/")
-}
-
-func (s involvedSubject) checks() inbox.Checks {
-	if s.HeadPipeline == nil {
-		return inbox.ChecksNone
-	}
-	return checksByPipeline[s.HeadPipeline.Status]
-}
+type subjectState struct{ ID, State string }
 
 type noteAuthor struct {
 	Username string
@@ -103,52 +74,37 @@ type notePayload struct {
 	UserPermissions struct{ ResolveNote bool }
 }
 
-func (n notePayload) remark() conversation.Remark {
-	return conversation.Remark{
-		ID: n.ID, Author: n.Author.actor(), Body: n.Body, Event: inbox.EventCommented, URL: n.URL, CreatedAt: n.CreatedAt,
-	}
-}
-
-func (n notePayload) thread() conversation.Thread {
-	thread := conversation.Thread{ID: n.Discussion.ID, CanResolve: n.UserPermissions.ResolveNote}
-	if n.Position != nil {
-		thread.Path, thread.Line = n.Position.FilePath, cmp.Or(n.Position.NewLine, n.Position.OldLine)
-	}
-	return thread
-}
-
-type notesPage struct {
-	PageInfo pageInfo
-	Nodes    []notePayload
-}
-
 type remarksPayload struct {
-	ID, IID, Title, WebURL string
-	Author                 *noteAuthor
-	Reference              string
-	Notes                  notesPage
+	ID, Title, WebURL, Reference string
+	IID                          int `json:",string"`
+	Author                       *noteAuthor
+	HeadPipeline                 struct{ Status string }
+	Notes                        struct {
+		PageInfo pageInfo
+		Nodes    []notePayload
+	}
 }
 
 // conversation counts a thread of an issue among its comments, resolvable or not: an issue waits on the viewer for a
 // mention alone.
-func (p remarksPayload) conversation(account forge.AccountID, subject inbox.Subject) (conversation.Conversation, error) {
-	number, err := strconv.Atoi(p.IID)
-	separator := "#"
-	if subject == inbox.SubjectPullRequest {
-		separator = "!"
-	}
-	repository, _, isReference := strings.Cut(p.Reference, separator)
-	if err != nil || !isReference {
-		return conversation.Conversation{}, fmt.Errorf("gitlab returned an incomplete conversation for %s", p.ID)
-	}
+func (p remarksPayload) conversation(account forge.AccountID) conversation.Conversation {
 	result := conversation.Conversation{
-		Account: account, Repository: repository, Subject: subject, Number: number, Title: p.Title, URL: p.WebURL,
-		Author: p.Author.actor(), Threads: []conversation.Thread{}, Comments: []conversation.Remark{},
+		Account: account, Subject: inbox.SubjectPullRequest, Number: p.IID, Title: p.Title, URL: p.WebURL,
+		Author: p.Author.actor(), Checks: checksByPipeline[p.HeadPipeline.Status],
+		Threads: []conversation.Thread{}, Comments: []conversation.Remark{},
+	}
+	var isMergeRequest bool
+	if result.Repository, _, isMergeRequest = strings.Cut(p.Reference, "!"); !isMergeRequest {
+		result.Repository, _, _ = strings.Cut(p.Reference, "#")
+		result.Subject = inbox.SubjectIssue
 	}
 	slices.SortStableFunc(p.Notes.Nodes, func(a, b notePayload) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	for _, note := range p.Notes.Nodes {
-		if subject == inbox.SubjectIssue || !note.Discussion.Resolvable {
-			result.Comments = append(result.Comments, note.remark())
+		remark := conversation.Remark{
+			ID: note.ID, Author: note.Author.actor(), Body: note.Body, Event: inbox.EventCommented, URL: note.URL, CreatedAt: note.CreatedAt,
+		}
+		if !isMergeRequest || !note.Discussion.Resolvable {
+			result.Comments = append(result.Comments, remark)
 			continue
 		}
 		if note.Discussion.Resolved {
@@ -157,310 +113,183 @@ func (p remarksPayload) conversation(account forge.AccountID, subject inbox.Subj
 		index := slices.IndexFunc(result.Threads, func(t conversation.Thread) bool { return t.ID == note.Discussion.ID })
 		if index < 0 {
 			index = len(result.Threads)
-			result.Threads = append(result.Threads, note.thread())
+			thread := conversation.Thread{ID: note.Discussion.ID, CanResolve: note.UserPermissions.ResolveNote}
+			if note.Position != nil {
+				thread.Path, thread.Line = note.Position.FilePath, cmp.Or(note.Position.NewLine, note.Position.OldLine)
+			}
+			result.Threads = append(result.Threads, thread)
 		}
-		result.Threads[index].Comments = append(result.Threads[index].Comments, note.remark())
+		result.Threads[index].Comments = append(result.Threads[index].Comments, remark)
 	}
-	return result, nil
-}
-
-// touchInterval is twice the minute in which GitLab moves updatedAt no more than once, whatever comments and approvals
-// follow, which leaves room for its clock and this one to differ.
-const touchInterval = 2 * time.Minute
-
-// isSettled tells whether whatever comes after a read will move updatedAt.
-func isSettled(updatedAt, readAt time.Time) bool {
-	return readAt.Sub(updatedAt) > touchInterval
-}
-
-type cachedConversation struct {
-	updatedAt    time.Time
-	isSettled    bool
-	conversation conversation.Conversation
-}
-
-// needsRead holds while something in the conversation is open: editing or deleting a comment leaves updatedAt alone.
-func (k cachedConversation) needsRead(updatedAt time.Time, viewer string) bool {
-	return !k.isSettled || !k.updatedAt.Equal(updatedAt) || len(k.conversation.Threads) > 0 || len(k.conversation.Unanswered(viewer)) > 0
+	return result
 }
 
 func (c *Client) Conversations(ctx context.Context) ([]conversation.Conversation, error) {
-	subjects, err := c.involvedSubjects(ctx)
+	open, err := c.involvedSubjects(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("finding gitlab conversations: %w", err)
 	}
-	c.mu.Lock()
-	cached := c.conversations
-	c.mu.Unlock()
-	next := make(map[string]cachedConversation, len(subjects))
-	var stale []involvedSubject
-	for _, subject := range subjects {
-		known, ok := cached[subject.ID]
-		if !ok || known.needsRead(subject.UpdatedAt, c.account.Login) {
-			stale = append(stale, subject)
-			continue
-		}
-		next[subject.ID] = known
-	}
-	for batch := range slices.Chunk(stale, remarksBatchSize) {
-		if err := c.readRemarks(ctx, batch, next); err != nil {
+	conversations := make([]conversation.Conversation, 0, len(open))
+	for batch := range slices.Chunk(open, remarksBatchSize) {
+		read, err := c.readRemarks(ctx, batch)
+		if err != nil {
 			return nil, fmt.Errorf("reading gitlab conversations: %w", err)
 		}
+		conversations = append(conversations, read...)
 	}
-	conversations := make([]conversation.Conversation, 0, len(subjects))
-	for _, subject := range subjects {
-		found, ok := next[subject.ID]
-		if !ok {
-			continue
-		}
-		found.conversation.Checks = subject.checks()
-		conversations = append(conversations, found.conversation)
-	}
-	c.mu.Lock()
-	c.conversations = next
-	c.mu.Unlock()
 	return conversations, nil
 }
 
-// involvedSubjects lists the open merge requests the viewer authored, is assigned to, reviews, commented on or is
-// mentioned in, and the open issues that mention the viewer.
-func (c *Client) involvedSubjects(ctx context.Context) ([]involvedSubject, error) {
+// involvedSubjects returns the IDs of the open merge requests the viewer authored, is assigned to, reviews, commented
+// on or is mentioned in, and of the open issues that mention the viewer.
+func (c *Client) involvedSubjects(ctx context.Context) ([]string, error) {
 	since := time.Now().Add(-involvementPeriod)
-	var found []involvedSubject
-	for _, list := range openMergeRequests {
-		subjects, err := c.listSubjects(ctx, fmt.Sprintf(openMergeRequestsQuery, list), time.Time{})
-		if err != nil {
-			return nil, err
-		}
-		found = append(found, subjects...)
-	}
-	mentions, err := c.listSubjects(ctx, mentionsQuery, since)
+	open, err := c.openSubjects(ctx, "todos", mentionFilter, mentionFields, since)
 	if err != nil {
 		return nil, err
 	}
-	found = append(found, mentions...)
+	for _, list := range []string{"authoredMergeRequests", "assignedMergeRequests", "reviewRequestedMergeRequests"} {
+		listed, err := c.openSubjects(ctx, list, "state: opened", "id state", time.Time{})
+		if err != nil {
+			return nil, err
+		}
+		open = append(open, listed...)
+	}
 	commented, err := c.commentedMergeRequests(ctx, since)
 	if err != nil {
 		return nil, err
 	}
-	known := map[string]bool{}
-	for _, subject := range found {
-		known[subject.ID] = true
-	}
-	commented = slices.DeleteFunc(commented, func(id string) bool { return known[id] })
-	for batch := range slices.Chunk(commented, subjectBatchSize) {
-		subjects, err := c.readSubjects(ctx, batch)
-		if err != nil {
+	for batch := range slices.Chunk(commented, stateBatchSize) {
+		data := map[string]*subjectState{}
+		if err := c.graphQL(ctx, subjectsQuery(batch, "id state"), nil, &data); err != nil {
 			return nil, err
 		}
-		found = append(found, subjects...)
-	}
-	open := map[string]bool{}
-	return slices.DeleteFunc(found, func(subject involvedSubject) bool {
-		isRepeated := open[subject.ID]
-		open[subject.ID] = true
-		return isRepeated || subject.State != stateOpened
-	}), nil
-}
-
-type subjectsPage struct {
-	PageInfo pageInfo
-	// Nodes are merge requests, or to-dos with the subject they are about.
-	Nodes []struct {
-		involvedSubject
-		CreatedAt    time.Time
-		TargetEntity *involvedSubject
-	}
-}
-
-// subjects reports too whether the page reached a to-do created before since; merge requests carry no such date.
-func (p subjectsPage) subjects(since time.Time) (subjects []involvedSubject, isPast bool) {
-	for _, node := range p.Nodes {
-		if !since.IsZero() && node.CreatedAt.Before(since) {
-			return subjects, true
-		}
-		subject := node.involvedSubject
-		if node.TargetEntity != nil {
-			subject = *node.TargetEntity
-		}
-		if subject.ID != "" {
-			subjects = append(subjects, subject)
+		for _, subject := range data {
+			if subject != nil && subject.State == "opened" {
+				open = append(open, subject.ID)
+			}
 		}
 	}
-	return subjects, false
+	slices.Sort(open)
+	return slices.Compact(open), nil
 }
 
-// listSubjects reads a list to its last page, or a list of to-dos down to those created before since.
-func (c *Client) listSubjects(ctx context.Context, query string, since time.Time) ([]involvedSubject, error) {
-	variables := map[string]string{}
-	var subjects []involvedSubject
-	for {
-		var data struct{ CurrentUser *struct{ Found subjectsPage } }
-		if err := c.graphQL(ctx, query, variables, &data); err != nil {
+// openSubjects reads a list of merge requests, or of to-dos down to those created before since, newest first.
+func (c *Client) openSubjects(ctx context.Context, list, filter, fields string, since time.Time) ([]string, error) {
+	var open []string
+	for page := (pageInfo{HasNextPage: true}); page.HasNextPage; {
+		var data struct {
+			CurrentUser *struct {
+				Found struct {
+					PageInfo pageInfo
+					Nodes    []struct {
+						subjectState
+						CreatedAt    time.Time
+						TargetEntity subjectState
+					}
+				}
+			}
+		}
+		if err := c.graphQL(ctx, fmt.Sprintf(involvementQuery, list, filter, page.EndCursor, fields), nil, &data); err != nil {
 			return nil, err
 		}
 		if data.CurrentUser == nil {
 			return nil, forge.ErrUnauthorized
 		}
-		page := data.CurrentUser.Found
-		listed, isPast := page.subjects(since)
-		subjects = append(subjects, listed...)
-		if isPast || !page.PageInfo.HasNextPage {
-			return subjects, nil
+		for _, node := range data.CurrentUser.Found.Nodes {
+			if node.CreatedAt.Before(since) {
+				return open, nil
+			}
+			if cmp.Or(node.State, node.TargetEntity.State) == "opened" {
+				open = append(open, cmp.Or(node.ID, node.TargetEntity.ID))
+			}
 		}
-		if page.PageInfo.EndCursor == variables["after"] {
-			return nil, errors.New("gitlab repeated a page")
-		}
-		variables["after"] = page.PageInfo.EndCursor
+		page = data.CurrentUser.Found.PageInfo
 	}
+	return open, nil
 }
 
-// commentedMergeRequests returns the global IDs of the merge requests the viewer commented on. Only the first call
-// reads the whole period; the later ones add the comments made since.
+// commentedMergeRequests returns the IDs of the merge requests the viewer commented on. Only the first call reads the
+// whole period; the later ones add the comments made since.
 func (c *Client) commentedMergeRequests(ctx context.Context, since time.Time) ([]string, error) {
-	started := time.Now()
+	startedAt := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.commentedThrough.IsZero() {
-		since = c.commentedThrough.Add(-involvementOverlap)
+		// The day itself is left out, and the server's time zone decides which day an event belongs to.
+		since = c.commentedThrough.AddDate(0, 0, -2)
 	}
-	query := url.Values{
-		"action": {"commented"}, "after": {since.UTC().Format(time.DateOnly)}, "per_page": {"100"}, "page": {"1"},
-	}
-	commented := slices.Clone(c.commented)
-	for range maxCommentPages {
+	query := url.Values{"action": {"commented"}, "after": {since.UTC().Format(time.DateOnly)}, "per_page": {"100"}}
+	for page := "1"; page != ""; {
+		query.Set("page", page)
 		var events []struct {
 			Note struct {
 				NoteableID   int64  `json:"notable_id"`
 				NoteableType string `json:"notable_type"`
-			} `json:"note"`
+			}
 		}
 		header, err := c.getJSON(ctx, "/events", query, &events)
 		if err != nil {
 			return nil, err
 		}
 		for _, event := range events {
-			id := globalIDPrefix + mergeRequestType + "/" + strconv.FormatInt(event.Note.NoteableID, 10)
-			if event.Note.NoteableType == mergeRequestType && !slices.Contains(commented, id) {
-				commented = append(commented, id)
+			id := mergeRequestPrefix + strconv.FormatInt(event.Note.NoteableID, 10)
+			if event.Note.NoteableType == "MergeRequest" && !slices.Contains(c.commented, id) {
+				c.commented = append(c.commented, id)
 			}
 		}
-		next := header.Get("X-Next-Page")
-		if next == "" {
-			break
-		}
-		query.Set("page", next)
+		page = header.Get("X-Next-Page")
 	}
-	c.commented, c.commentedThrough = commented, started
-	return slices.Clone(commented), nil
+	c.commentedThrough = startedAt
+	return c.commented, nil
 }
 
-// readSubjects leaves out a merge request the viewer can no longer see.
-func (c *Client) readSubjects(ctx context.Context, ids []string) ([]involvedSubject, error) {
-	data := map[string]*involvedSubject{}
-	query, variables := subjectsQuery(ids, mergeRequestFields, "")
-	if err := c.graphQL(ctx, query, variables, &data); err != nil {
-		return nil, err
-	}
-	var subjects []involvedSubject
-	for index := range ids {
-		if subject := data["s"+strconv.Itoa(index)]; subject != nil {
-			subjects = append(subjects, *subject)
-		}
-	}
-	return subjects, nil
-}
-
-func subjectsQuery(ids []string, fields, after string) (string, map[string]string) {
-	variables := map[string]string{}
-	declarations := []string{}
-	var body strings.Builder
-	if after != "" {
-		variables["after"] = after
-	}
-	if strings.Contains(fields, "$after") {
-		declarations = append(declarations, "$after: String")
-	}
+func subjectsQuery(ids []string, fields string) string {
+	var query strings.Builder
 	for index, id := range ids {
-		name := "s" + strconv.Itoa(index)
-		kind := "issue"
-		idType := "IssueID"
-		if (involvedSubject{ID: id}).isMergeRequest() {
-			kind, idType = "mergeRequest", "MergeRequestID"
+		if strings.HasPrefix(id, mergeRequestPrefix) {
+			fmt.Fprintf(&query, "s%d: mergeRequest(id: %q) { %s headPipeline { status } }\n", index, id, fields)
+		} else {
+			fmt.Fprintf(&query, "s%d: issue(id: %q) { %s }\n", index, id, fields)
 		}
-		variables[name] = id
-		declarations = append(declarations, "$"+name+": "+idType+"!")
-		fmt.Fprintf(&body, "%s: %s(id: $%s) { %s }\n", name, kind, name, fields)
 	}
-	return "query(" + strings.Join(declarations, ", ") + ") {\n" + body.String() + "}", variables
+	return "{ " + query.String() + "}"
 }
 
 // readRemarks leaves out a subject that went away since the search found it.
-func (c *Client) readRemarks(ctx context.Context, subjects []involvedSubject, into map[string]cachedConversation) error {
-	ids := make([]string, len(subjects))
-	for index, subject := range subjects {
-		ids[index] = subject.ID
-	}
-	startedAt := time.Now()
+func (c *Client) readRemarks(ctx context.Context, ids []string) ([]conversation.Conversation, error) {
 	data := map[string]*remarksPayload{}
-	query, variables := subjectsQuery(ids, "id iid title webUrl reference(full: true) author { username bot } "+remarksFields, "")
-	if err := c.graphQL(ctx, query, variables, &data); err != nil {
-		return err
+	if err := c.graphQL(ctx, subjectsQuery(ids, fmt.Sprintf(remarksFields, "")), nil, &data); err != nil {
+		return nil, err
 	}
-	for index, subject := range subjects {
-		payload := data["s"+strconv.Itoa(index)]
-		if payload == nil {
+	var conversations []conversation.Conversation
+	for index := range ids {
+		subject := data["s"+strconv.Itoa(index)]
+		if subject == nil {
 			continue
 		}
-		if err := c.remainingRemarks(ctx, payload); err != nil {
-			return err
+		for page := subject.Notes.PageInfo; page.HasNextPage; {
+			rest := map[string]remarksPayload{}
+			if err := c.graphQL(ctx, subjectsQuery([]string{subject.ID}, fmt.Sprintf(remarksFields, page.EndCursor)), nil, &rest); err != nil {
+				return nil, err
+			}
+			subject.Notes.Nodes = append(subject.Notes.Nodes, rest["s0"].Notes.Nodes...)
+			page = rest["s0"].Notes.PageInfo
 		}
-		kind := inbox.SubjectIssue
-		if subject.isMergeRequest() {
-			kind = inbox.SubjectPullRequest
-		}
-		read, err := payload.conversation(c.account.ID, kind)
-		if err != nil {
-			return err
-		}
-		into[subject.ID] = cachedConversation{
-			updatedAt: subject.UpdatedAt, isSettled: isSettled(subject.UpdatedAt, startedAt), conversation: read,
-		}
+		conversations = append(conversations, subject.conversation(c.account.ID))
 	}
-	return nil
-}
-
-func (c *Client) remainingRemarks(ctx context.Context, payload *remarksPayload) error {
-	page := payload.Notes.PageInfo
-	for page.HasNextPage {
-		data := map[string]*remarksPayload{}
-		query, variables := subjectsQuery([]string{payload.ID}, remarksFields, page.EndCursor)
-		if err := c.graphQL(ctx, query, variables, &data); err != nil {
-			return err
-		}
-		next := data["s0"]
-		if next == nil || (next.Notes.PageInfo.HasNextPage && next.Notes.PageInfo.EndCursor == page.EndCursor) {
-			return fmt.Errorf("gitlab stopped listing the comments of %s", payload.ID)
-		}
-		payload.Notes.Nodes = append(payload.Notes.Nodes, next.Notes.Nodes...)
-		page = next.Notes.PageInfo
-	}
-	return nil
+	return conversations, nil
 }
 
 func (c *Client) ResolveThread(ctx context.Context, threadID string) error {
 	var data struct {
-		DiscussionToggleResolve *struct{ Errors []string }
+		DiscussionToggleResolve struct{ Errors []string }
 	}
 	if err := c.graphQL(ctx, resolveMutation, map[string]string{"id": threadID}, &data); err != nil {
 		return fmt.Errorf("resolving gitlab thread %s: %w", threadID, err)
 	}
-	result := data.DiscussionToggleResolve
-	if result == nil {
-		return fmt.Errorf("gitlab did not say whether thread %s is resolved", threadID)
-	}
-	if len(result.Errors) > 0 {
-		return fmt.Errorf("resolving gitlab thread %s: %w", threadID, &forge.RefusalError{Message: result.Errors[0]})
+	if refusals := data.DiscussionToggleResolve.Errors; len(refusals) > 0 {
+		return fmt.Errorf("resolving gitlab thread %s: %w", threadID, &forge.RefusalError{Message: refusals[0]})
 	}
 	return nil
 }
