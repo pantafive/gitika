@@ -91,6 +91,8 @@ type Notification struct {
 	Author    forge.Actor `json:"author"`
 	// Body is the full original comment or review text for rule matching, empty when unavailable.
 	Body string `json:"body,omitempty"`
+	// Internal is true for a comment on GitLab that only members of the project see.
+	Internal bool `json:"internal,omitempty"`
 	// Excerpt is the first line of the comment or review that caused the notification, as plain text.
 	Excerpt string `json:"excerpt,omitempty"`
 	// Read is true for an item the forge no longer counts as new: read on GitHub, done on GitLab. It drives nothing

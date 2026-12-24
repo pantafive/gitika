@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 
 const (
 	todosPerPage  = 100
+	noteBatchSize = 50
 	maxTodoPages  = 10
 	errorBodySize = 512
 )
@@ -81,17 +83,42 @@ func (c *Client) Notifications(ctx context.Context, checkpoint inbox.Checkpoint)
 		for _, t := range page {
 			notification := t.notification(c.account.ID)
 			if checkpoint.Has(notification) || notification.UpdatedAt.Before(checkpoint.Since) {
-				return notifications, nil
+				return notifications, c.markInternal(ctx, notifications)
 			}
 			notifications = append(notifications, notification)
 		}
 		next := header.Get("X-Next-Page")
 		if next == "" {
-			return notifications, nil
+			break
 		}
 		query.Set("page", next)
 	}
-	return notifications, nil
+	return notifications, c.markInternal(ctx, notifications)
+}
+
+// markInternal asks which mentions stand in internal notes, which a to-do does not tell.
+func (c *Client) markInternal(ctx context.Context, notifications []inbox.Notification) error {
+	for batch := range slices.Chunk(notifications, noteBatchSize) {
+		var query strings.Builder
+		for i, n := range batch {
+			if _, note, isNote := strings.Cut(n.URL, "#note_"); isNote {
+				fmt.Fprintf(&query, "n%d: note(id: %q) { internal }\n", i, "gid://gitlab/Note/"+note)
+			}
+		}
+		if query.Len() == 0 {
+			continue
+		}
+		data := map[string]*struct{ Internal bool }{}
+		if err := c.graphQL(ctx, "{ "+query.String()+"}", nil, &data); err != nil {
+			return fmt.Errorf("reading the notes of gitlab to-dos: %w", err)
+		}
+		for i := range batch {
+			if note := data["n"+strconv.Itoa(i)]; note != nil {
+				batch[i].Internal = note.Internal
+			}
+		}
+	}
+	return nil
 }
 
 // A to-do names no CI run, so there is no branch to ask about.

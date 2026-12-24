@@ -31,11 +31,11 @@ const headFields = `title webUrl state updatedAt author { username bot } notes(l
 
 const issueHeadFields = headFields + ` labels { nodes { title } }`
 
-const mergeRequestHeadFields = headFields + ` conflicts diffHeadSha headPipeline { id path status finishedAt
+const mergeRequestHeadFields = headFields + ` conflicts mergeStatusEnum diffHeadSha headPipeline { id path status finishedAt
   jobs(statuses: [FAILED], retried: false, first: 20) { nodes { id name finishedAt webPath allowFailure } } }`
 
 const topicNotesFields = `notes(last: 100) { nodes {
-  id url body createdAt system author { username bot } position { filePath newLine oldLine } systemNoteMetadata { action }
+  id url body createdAt system internal author { username bot } position { filePath newLine oldLine } systemNoteMetadata { action }
 } }`
 
 var (
@@ -69,6 +69,7 @@ type topicHead struct {
 	Notes                struct{ Nodes []struct{ ID string } }
 	Labels               struct{ Nodes []struct{ Title string } }
 	Conflicts            bool
+	MergeStatusEnum      string
 	DiffHeadSha          string
 	HeadPipeline         struct {
 		ID, Path, Status string
@@ -117,6 +118,9 @@ func (n notePayload) event(topic watch.Topic) (watch.Event, bool) {
 		if n.Position != nil {
 			event.Kind, event.Summary = watch.KindReviewComment, "commented on "+n.Position.FilePath
 			event.Path, event.Line = n.Position.FilePath, cmp.Or(n.Position.NewLine, n.Position.OldLine)
+		}
+		if n.Internal {
+			event.Summary += " " + watch.InternalRemark
 		}
 		return event, true
 	}
@@ -173,11 +177,14 @@ func (e resourceEvent) event(topicURL string) (watch.Event, bool) {
 	}, ok && (e.State != "" || e.Label.Name != "")
 }
 
-// topicSnapshot is what the last read left: whatever is dated after since and not in seen is new.
+// topicSnapshot is what the last read left: whatever is dated after since and not in seen is new. It is settled once a
+// second read found the head unchanged: the first may miss the news that changed it, which GitLab writes a moment later
+// or a database replica does not have yet.
 type topicSnapshot struct {
-	head  topicHead
-	since time.Time
-	seen  map[string]bool
+	head      topicHead
+	since     time.Time
+	seen      map[string]bool
+	isSettled bool
 }
 
 func (w *Watcher) Lookup(ctx context.Context, repository string, number int) (watch.WatchedTopic, error) {
@@ -273,7 +280,8 @@ func (w *Watcher) Poll(ctx context.Context, topics []watch.Topic) (watch.Catch, 
 	maps.DeleteFunc(w.snapshots, func(topic watch.Topic, _ topicSnapshot) bool { return !slices.Contains(topics, topic) })
 	return w.read(ctx, topics, func(topic watch.Topic, head topicHead) ([]watch.Event, error) {
 		previous, known := w.snapshots[topic]
-		if known && reflect.DeepEqual(previous.head, head) {
+		isUnchanged := known && reflect.DeepEqual(previous.head, head)
+		if isUnchanged && previous.isSettled {
 			return nil, nil
 		}
 		if !known {
@@ -284,6 +292,7 @@ func (w *Watcher) Poll(ctx context.Context, topics []watch.Topic) (watch.Catch, 
 		if err != nil {
 			return nil, err
 		}
+		next.isSettled = isUnchanged || !known
 		w.snapshots[topic] = next
 		if !known {
 			return nil, nil
@@ -324,6 +333,9 @@ func (w *Watcher) read(
 				catch.Read = append(catch.Read, topic)
 				continue
 			}
+			if err := w.checkMerge(ctx, topic, &head); err != nil {
+				problems = append(problems, fmt.Errorf("asking whether %s can be merged: %w", topic, err))
+			}
 			events, err := changes(topic, head)
 			if err != nil {
 				problems = append(problems, fmt.Errorf("reading what happened on %s: %w", topic, err))
@@ -334,6 +346,18 @@ func (w *Watcher) read(
 		}
 	}
 	return catch, errors.Join(problems...)
+}
+
+// checkMerge has GitLab look for merge conflicts, which it does only when somebody opens the merge request, here or in
+// its REST API. A later poll reads the result. DetailedMergeStatus would name a conflict that a push has just resolved.
+func (w *Watcher) checkMerge(ctx context.Context, topic watch.Topic, head *topicHead) error {
+	isUnchecked := head.State == "opened" && (head.MergeStatusEnum == "UNCHECKED" || head.MergeStatusEnum == "CANNOT_BE_MERGED_RECHECK")
+	head.MergeStatusEnum = ""
+	if !isUnchecked {
+		return nil
+	}
+	_, err := w.client.getJSON(ctx, topicPath(topic), nil, &struct{}{})
+	return err
 }
 
 // changes returns the events the previous snapshot has not seen, oldest first, and the snapshot that has.
@@ -352,7 +376,8 @@ func (w *Watcher) changes(ctx context.Context, topic watch.Topic, head topicHead
 	var events []watch.Event
 	for _, event := range happened {
 		next.seen[event.ID] = true
-		if previous.seen[event.ID] || !event.At.After(previous.since) {
+		// A conflict is dated by this computer, whose clock may be behind the server's.
+		if previous.seen[event.ID] || event.Kind != watch.KindConflict && !event.At.After(previous.since) {
 			continue
 		}
 		event.ID = topic.String() + ":" + event.ID

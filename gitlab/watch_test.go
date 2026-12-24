@@ -36,6 +36,7 @@ type watchForge struct {
 	states, labels  []string
 	closes          []string
 	activityReads   int
+	mergeChecks     int
 	refusesNotes    bool
 	origin          string
 }
@@ -51,6 +52,9 @@ func newWatchForge(t *testing.T) (*watchForge, *gitlab.Watcher) {
 		switch path := r.URL.EscapedPath(); path {
 		case "/api/graphql":
 			fake.answer(t, w, r)
+		case watchProject + "/merge_requests/5":
+			fake.mergeChecks++
+			writeBody(t, w, "{}")
 		case watchProject + "/merge_requests/5/closes_issues":
 			writeBody(t, w, string(list(fake.closes...)))
 		case watchProject + "/merge_requests/5/resource_state_events", watchProject + "/issues/5/resource_state_events":
@@ -110,7 +114,7 @@ func headJSON(example string, minute int, more changes) string {
 	if example == "issueHead" {
 		all["labels.nodes"] = list()
 	} else {
-		all["diffHeadSha"], all["headPipeline"] = "c0ffee", nil
+		all["diffHeadSha"], all["headPipeline"], all["mergeStatusEnum"] = "c0ffee", nil, "CAN_BE_MERGED"
 	}
 	maps.Copy(all, more)
 	return recorded(example, all)
@@ -205,6 +209,55 @@ func TestACommentThatBecameAThreadIsNotReportedAgain(t *testing.T) {
 	fake.notes = []string{watchedNote("255", "sam-lee", "comment", changes{"id": "gid://gitlab/DiscussionNote/255"})}
 
 	assert.Empty(t, poll(t, watcher, valveMR))
+}
+
+func TestPollReadsTwiceWhatChangedInCaseGitLabIsLateWithTheNews(t *testing.T) {
+	fake, watcher := newWatchForge(t)
+	poll(t, watcher, valveMR)
+	fake.head = headJSON("mergeRequestHead", 10, changes{"state": "merged"})
+	assert.Empty(t, poll(t, watcher, valveMR), "the head tells of a merge that has no event yet")
+
+	fake.states = []string{changeJSON("stateEvents.merged", 7, 10)}
+
+	assert.Equal(t, []told{{"octo-org/launch/rocket!5:merged/7", "merged", "sam-lee", watch.KindMerged, false}}, tell(poll(t, watcher, valveMR)))
+	reads := fake.activityReads
+	assert.Empty(t, poll(t, watcher, valveMR))
+	assert.Equal(t, reads, fake.activityReads)
+}
+
+func TestPollTellsAnInternalNote(t *testing.T) {
+	fake, watcher := newWatchForge(t)
+	poll(t, watcher, valveMR)
+	fake.head = headJSON("mergeRequestHead", 10, nil)
+	fake.notes = []string{watchedNote("1", "sam-lee", "internal comment", nil)}
+
+	events := poll(t, watcher, valveMR)
+
+	require.Len(t, events, 1)
+	assert.Equal(t, "commented in an internal note, visible to project members only", events[0].Summary)
+}
+
+func TestPollAsksGitLabToLookForConflictsOnlyWhereItHasNot(t *testing.T) {
+	fake, watcher := newWatchForge(t)
+	// The server's clock is ahead of this computer's.
+	ahead := changes{"updatedAt": time.Now().Add(time.Minute)}
+	see := func(status string, hasConflicts bool) []told {
+		more := changes{"mergeStatusEnum": status, "conflicts": hasConflicts}
+		maps.Copy(more, ahead)
+		fake.head = headJSON("mergeRequestHead", 0, more)
+		return tell(poll(t, watcher, valveMR))
+	}
+	conflict := []told{{"octo-org/launch/rocket!5:conflict/c0ffee", "has merge conflicts", "", watch.KindConflict, false}}
+
+	assert.Empty(t, see("CAN_BE_MERGED", false))
+	assert.Zero(t, fake.mergeChecks)
+	assert.Empty(t, see("UNCHECKED", false))
+	assert.Equal(t, 1, fake.mergeChecks)
+	assert.Equal(t, conflict, see("CANNOT_BE_MERGED", true))
+	assert.Empty(t, see("CANNOT_BE_MERGED_RECHECK", false))
+	assert.Equal(t, 2, fake.mergeChecks)
+	assert.Empty(t, see("CANNOT_BE_MERGED", true), "the same conflict is reported once")
+	assert.Equal(t, 2, fake.mergeChecks)
 }
 
 func TestPollReportsAnApprovalThatLeavesUpdatedAtAlone(t *testing.T) {

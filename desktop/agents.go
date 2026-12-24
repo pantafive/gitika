@@ -446,7 +446,9 @@ func (w *agentWatch) resolve(ctx context.Context, raw string) (watch.WatchedTopi
 	var problems []error
 	for _, candidate := range candidates {
 		lookupCtx, cancel := context.WithTimeout(ctx, w.timeout)
-		found, err := lookup(lookupCtx, w.watcherFor(candidate), location)
+		target := location
+		target.Repository = candidate.account.RepositoryAt(location.Repository)
+		found, err := lookup(lookupCtx, w.watcherFor(candidate), target)
 		cancel()
 		if err == nil {
 			return found, nil
@@ -750,11 +752,7 @@ func (c *agentConnection) proposedFilters(request agentwire.Request) (watch.Filt
 		return watch.Filters{}, err
 	}
 	for _, topic := range c.subscription.List() {
-		watchedLocation, err := watch.ParseURL(topic.URL)
-		if err != nil {
-			return watch.Filters{}, fmt.Errorf("reading watched URL: %w", err)
-		}
-		if watchedLocation.Host == location.Host && strings.EqualFold(topic.Repository, location.Repository) && topic.Number == location.Number && topic.Answers(location.Type) {
+		if location.Names(topic) {
 			filters.Topics = replaceTopicFilter(filters.Topics, topic.Topic, request.Filter)
 			return filters, filters.Validate()
 		}
@@ -768,7 +766,7 @@ func (c *agentConnection) unwatch(raw string) error {
 		return err
 	}
 	for _, watched := range c.subscription.List() {
-		if watched.Repository == location.Repository && watched.Number == location.Number && watched.Answers(location.Type) {
+		if location.Names(watched) {
 			c.subscription.Unwatch(watched.Topic)
 			return nil
 		}

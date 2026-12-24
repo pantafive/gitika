@@ -73,7 +73,7 @@ type notePayload struct {
 		Resolvable, Resolved bool
 	}
 	UserPermissions    struct{ ResolveNote bool }
-	System             bool
+	System, Internal   bool
 	SystemNoteMetadata struct{ Action string }
 }
 

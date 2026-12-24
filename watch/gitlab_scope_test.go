@@ -52,13 +52,16 @@ func TestAToDoForAMentionIsAMention(t *testing.T) {
 		}
 	}
 
+	internal := toDo("1", "octo-org/launch/rocket", "directly_addressed", 5)
+	internal.Internal = true
 	events := subscription.Mentions([]inbox.Notification{
-		toDo("1", "octo-org/launch/rocket", "directly_addressed", 5), toDo("2", "octo-org/launch/rocket", "mentioned", 5),
+		internal, toDo("2", "octo-org/launch/rocket", "mentioned", 5),
 		toDo("3", "octo-org/launch/rocket", "assigned", 6), toDo("4", "octo-org/launchpad", "mentioned", 7),
 	}, "jane-doe", mentionedAt.Add(time.Minute))
 
 	require.Len(t, events, 2)
 	assert.Equal(t, "octo-org/launch/rocket!5", events[0].Topic.String())
+	assert.Equal(t, "mentioned you in an internal note, visible to project members only", events[0].Summary)
 	assert.Equal(t, "mentioned you", events[1].Summary)
 }
 

@@ -118,6 +118,27 @@ func TestAWatcherThatNeedsTheTypeIsAskedWithIt(t *testing.T) {
 	assert.Equal(t, watch.TopicIssue, found.Type)
 }
 
+func TestAProjectOfAGitLabUnderAPathIsReadByItsOwnName(t *testing.T) {
+	account := forge.Account{ID: "gitlab:git.example.com:jane-doe", Forge: forge.GitLab, BaseURL: "https://git.example.com/gitlab/api/v4", Login: "jane-doe"}
+	agents := &agentWatch{
+		timeout: time.Second, watchers: map[forge.AccountID]tokenWatcher{},
+		accounts:   func() []agentAccount { return []agentAccount{{account: account}} },
+		newWatcher: func(forge.Account, string) watch.Watcher { return typedWatcher{} },
+	}
+	connection := &agentConnection{watch: agents}
+	const project = "https://git.example.com/gitlab/octo-org/rocket"
+
+	found, err := agents.resolve(t.Context(), project+"/-/merge_requests/5")
+	require.NoError(t, err)
+	repository, err := connection.resolveRepositoryScope(&watch.RepositoryScope{RepositoryURL: project})
+	require.NoError(t, err)
+	author, err := connection.resolveAuthorScope(&watch.AuthorScope{RepositoryURL: project, Author: "sam-lee"})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"octo-org/rocket", "octo-org/rocket", "octo-org/rocket"}, []string{found.Repository, repository.Repository, author.Repository})
+	assert.Equal(t, project, repository.RepositoryURL)
+}
+
 func TestAgentWatch_StatusOwnsNestedFailureSnapshots(t *testing.T) {
 	agents := &agentWatch{
 		hub:     agentdelivery.NewHub(time.Now),

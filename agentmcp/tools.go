@@ -270,9 +270,8 @@ func (s *server) closingSuggestion(ctx context.Context, watched []watch.WatchedT
 	}
 	if resp, err := s.link.call(ctx, agentwire.Request{Op: agentwire.OpList}); err == nil && resp.Error == "" {
 		closing = slices.DeleteFunc(closing, func(issue watch.Reference) bool {
-			return slices.ContainsFunc(resp.Topics, func(t watch.WatchedTopic) bool {
-				return strings.EqualFold(t.Repository, issue.Repository) && t.Number == issue.Number && t.Answers(watch.TopicIssue)
-			})
+			location, err := watch.ParseURL(issue.URL)
+			return err == nil && slices.ContainsFunc(resp.Topics, location.Names)
 		})
 	}
 	if len(closing) == 0 {

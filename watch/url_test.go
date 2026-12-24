@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pantafive/gitika/forge"
 	"github.com/pantafive/gitika/watch"
 )
 
@@ -113,5 +114,24 @@ func TestParseURLRejects(t *testing.T) {
 
 			assert.ErrorContains(t, err, tt.wantErr)
 		})
+	}
+}
+
+func TestLocationNamesTheTopicOfItsForgeAlone(t *testing.T) {
+	at := func(account forge.AccountID, kind watch.TopicType, url string) watch.WatchedTopic {
+		return watch.WatchedTopic{Topic: watch.Topic{Account: account, Repository: "octo-org/rocket", Number: 5, Type: kind}, Details: watch.Details{URL: url}}
+	}
+	gitHub := at("github:api.github.com:jane-doe", watch.TopicPullRequest, "https://github.com/octo-org/rocket/pull/5")
+	gitLab := at("gitlab:git.example.com:jane-doe", watch.TopicPullRequest, "https://git.example.com/gitlab/octo-org/rocket/-/merge_requests/5")
+	for url, want := range map[string][2]bool{
+		"https://github.com/Octo-Org/rocket/issues/5":                        {true, false},
+		"https://git.example.com/gitlab/octo-org/rocket/-/merge_requests/5":  {false, true},
+		"https://git.example.com/gitlab/octo-org/rocket/-/issues/5":          {false, false},
+		"https://git.example.com/gitlab/octo-org/rocket/-/merge_requests/6":  {false, false},
+		"https://git.example.com/gitlab/octo-org/booster/-/merge_requests/5": {false, false},
+	} {
+		location, err := watch.ParseURL(url)
+		require.NoError(t, err)
+		assert.Equal(t, want, [2]bool{location.Names(gitHub), location.Names(gitLab)}, url)
 	}
 }

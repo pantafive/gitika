@@ -28,6 +28,14 @@ type Location struct {
 	Type TopicType
 }
 
+// Names tells whether the location is the page of a watched topic. The page's own path is compared too, for a forge
+// installed under a path.
+func (l Location) Names(topic WatchedTopic) bool {
+	page, err := ParseURL(topic.URL)
+	isRepository := page.Repository == l.Repository || strings.EqualFold(topic.Repository, l.Repository)
+	return err == nil && page.Host == l.Host && isRepository && topic.Number == l.Number && topic.Answers(l.Type)
+}
+
 // Host and repository come back lowercased: the names are case-insensitive, and two sessions pasting the
 // same topic in different case must share one watch.
 func ParseURL(raw string) (Location, error) {

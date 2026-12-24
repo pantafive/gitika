@@ -223,6 +223,11 @@ func (s *authorScan) stateEventID(ctx context.Context, fact watch.AuthorPullRequ
 	if err != nil || len(changes) == 0 {
 		return "", err
 	}
-	last, _ := changes[len(changes)-1].event(fact.URL)
-	return topic.String() + ":" + last.ID, nil
+	last := changes[len(changes)-1]
+	if strings.Replace(last.State, "reopened", "open", 1) != fact.State {
+		// GitLab has not written the change yet.
+		return "", nil
+	}
+	event, _ := last.event(fact.URL)
+	return topic.String() + ":" + event.ID, nil
 }

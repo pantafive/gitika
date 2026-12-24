@@ -127,6 +127,19 @@ func TestReadAuthorLooksUpWhatLeftTheOpenOnesAndKeepsWhatWasClosed(t *testing.T)
 	}, states)
 }
 
+func TestReadAuthorTakesNoOlderChangeForTheLast(t *testing.T) {
+	fake, watcher := newProjectForge(t)
+	fake.rest[mainTip] = branchJSON()
+	fake.rest[watchProject+"/merge_requests/5/resource_state_events"] = string(list(changeJSON("stateEvents.closed", 6, 1), changeJSON("stateEvents.reopened", 7, 2)))
+	fake.pages = [][2]string{{`iids: ["5"]`, pageJSON("", authoredJSON(5, "merged", nil))}, {"state: opened", pageJSON("")}}
+
+	read, err := watcher.ReadAuthor(t.Context(), samScope, []watch.AuthorPullRequest{{ID: "gid://gitlab/MergeRequest/105", Number: 5, State: "open"}}, time.Time{})
+
+	require.NoError(t, err)
+	require.Len(t, read.PullRequests, 1)
+	assert.Empty(t, read.PullRequests[0].StateEventID)
+}
+
 func TestReadAuthorFailsWhenAnOpenOneCannotBeRead(t *testing.T) {
 	fake, watcher := newProjectForge(t)
 	fake.pages = [][2]string{{"mergeRequests(", pageJSON("")}}

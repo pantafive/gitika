@@ -159,6 +159,9 @@ func (s AddressedScope) mention(n inbox.Notification, login string) (Event, bool
 	default:
 		return Event{}, false
 	}
+	if n.Internal {
+		summary += " " + InternalRemark
+	}
 	return Event{
 		ID:   topic.String() + ":" + string(KindMentioned) + ":" + n.ID + ":" + strconv.FormatInt(n.UpdatedAt.Unix(), 10),
 		Kind: KindMentioned, Topic: topic, Actor: n.Actor, Author: n.Author, At: n.UpdatedAt, URL: n.URL,

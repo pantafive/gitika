@@ -195,6 +195,7 @@
 			]
 		},
 		"conflicts": false,
+		"mergeStatusEnum": "UNCHECKED",
 		"diffHeadSha": "b116ea59b03804da661607a67b39454389f038b5",
 		"headPipeline": {
 			"id": "gid://gitlab/Ci::Pipeline/1",
@@ -261,6 +262,7 @@
 			"body": "Why **this**?",
 			"createdAt": "2026-12-24T10:04:20Z",
 			"system": false,
+			"internal": false,
 			"author": {
 				"username": "sam-lee",
 				"bot": false
@@ -274,6 +276,7 @@
 			"body": "Off by one",
 			"createdAt": "2026-12-24T10:04:21Z",
 			"system": false,
+			"internal": false,
 			"author": {
 				"username": "sam-lee",
 				"bot": false
@@ -291,6 +294,7 @@
 			"body": "marked this merge request as **ready**",
 			"createdAt": "2026-12-24T10:04:23Z",
 			"system": true,
+			"internal": false,
 			"author": {
 				"username": "jane-doe",
 				"bot": false
@@ -306,6 +310,7 @@
 			"body": "marked this merge request as **draft**",
 			"createdAt": "2026-12-24T10:18:01Z",
 			"system": true,
+			"internal": false,
 			"author": {
 				"username": "jane-doe",
 				"bot": false
@@ -321,6 +326,7 @@
 			"body": "requested review from @sam-lee",
 			"createdAt": "2026-12-24T10:04:25Z",
 			"system": true,
+			"internal": false,
 			"author": {
 				"username": "jane-doe",
 				"bot": false
@@ -336,6 +342,7 @@
 			"body": "removed review request for @sam-lee",
 			"createdAt": "2026-12-24T10:18:00Z",
 			"system": true,
+			"internal": false,
 			"author": {
 				"username": "jane-doe",
 				"bot": false
@@ -351,6 +358,7 @@
 			"body": "approved this merge request",
 			"createdAt": "2026-12-24T10:04:27Z",
 			"system": true,
+			"internal": false,
 			"author": {
 				"username": "sam-lee",
 				"bot": false
@@ -366,6 +374,7 @@
 			"body": "unapproved this merge request",
 			"createdAt": "2026-12-24T10:18:01Z",
 			"system": true,
+			"internal": false,
 			"author": {
 				"username": "sam-lee",
 				"bot": false
@@ -381,6 +390,7 @@
 			"body": "requested changes",
 			"createdAt": "2026-12-24T10:04:28Z",
 			"system": true,
+			"internal": false,
 			"author": {
 				"username": "sam-lee",
 				"bot": false
@@ -396,6 +406,7 @@
 			"body": "added 1 commit\n\n<ul><li>756b625a28ec8ba650bceb6252c88b62a92fe9ac - fix valve again</li></ul>\n\n[Compare with previous version](/octo-org/launch/rocket/-/merge_requests/16/diffs?diff_id=58&start_sha=364f8198310e8c2fbfdb494a62cdcdd753d9daa6)",
 			"createdAt": "2026-12-24T10:04:30Z",
 			"system": true,
+			"internal": false,
 			"author": {
 				"username": "jane-doe",
 				"bot": false
@@ -411,6 +422,7 @@
 			"body": "mentioned in merge request !7",
 			"createdAt": "2026-12-24T10:18:28Z",
 			"system": true,
+			"internal": false,
 			"author": {
 				"username": "sam-lee",
 				"bot": false
@@ -426,6 +438,7 @@
 			"body": "assigned to @jane-doe",
 			"createdAt": "2026-12-24T10:17:27Z",
 			"system": true,
+			"internal": false,
 			"author": {
 				"username": "jane-doe",
 				"bot": false
@@ -441,6 +454,7 @@
 			"body": "unassigned @jane-doe",
 			"createdAt": "2026-12-24T10:17:27Z",
 			"system": true,
+			"internal": false,
 			"author": {
 				"username": "jane-doe",
 				"bot": false
@@ -456,6 +470,7 @@
 			"body": "mentioned in commit f7def0482658a3f58ca006361b4294432b52f05a",
 			"createdAt": "2026-12-24T10:18:02Z",
 			"system": true,
+			"internal": false,
 			"author": {
 				"username": "jane-doe",
 				"bot": false
@@ -464,6 +479,20 @@
 			"systemNoteMetadata": {
 				"action": "cross_reference"
 			}
+		},
+		"internal comment": {
+			"id": "gid://gitlab/Note/288",
+			"url": "https://gitlab.example.com/octo-org/launch/rocket/-/merge_requests/2#note_288",
+			"body": "@jane-doe keep the vendor quote between us",
+			"createdAt": "2026-12-24T10:34:05Z",
+			"system": false,
+			"internal": true,
+			"author": {
+				"username": "sam-lee",
+				"bot": false
+			},
+			"position": null,
+			"systemNoteMetadata": null
 		}
 	},
 	"stateEvents": {
@@ -810,5 +839,13 @@
 				"message": "Query has complexity of 500, which exceeds max complexity of 250"
 			}
 		]
+	},
+	"todoNotes": {
+		"n0": {
+			"internal": true
+		},
+		"n1": {
+			"internal": false
+		}
 	}
 }

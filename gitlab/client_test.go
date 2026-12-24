@@ -3,6 +3,7 @@ package gitlab_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -73,6 +74,7 @@ func serveTodosIn(t *testing.T, state string, pages ...string) map[string]http.H
 			w.Header().Set("Content-Type", "application/json")
 			writeBody(t, w, pages[page-1])
 		},
+		"POST /api/graphql": func(w http.ResponseWriter, _ *http.Request) { writeBody(t, w, `{"data":{}}`) },
 	}
 }
 
@@ -787,6 +789,26 @@ func TestTodoDestinationProvenance(t *testing.T) {
 			assert.Equal(t, tc.parent, items[0].LinkParentURL)
 		})
 	}
+}
+
+func TestNotificationsTellAMentionInAnInternalNote(t *testing.T) {
+	noted := func(id int) string {
+		return strings.Replace(todoJSON(id, "mentioned", "MergeRequest", "jane-doe"), "/merge_requests/5", fmt.Sprintf("/merge_requests/5#note_%d", id), 1)
+	}
+	routes := serveTodos(t, "["+noted(42)+","+noted(43)+","+todoJSON(44, "assigned", "MergeRequest", "jane-doe")+"]")
+	routes["POST /api/graphql"] = func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.Contains(t, string(body), `gid://gitlab/Note/42`)
+		assert.NotContains(t, string(body), "n2:")
+		writeBody(t, w, `{"data":`+recorded("todoNotes", nil)+`}`)
+	}
+
+	items, err := newForge(t, routes).Notifications(t.Context(), inbox.Checkpoint{})
+
+	require.NoError(t, err)
+	require.Len(t, items, 3)
+	assert.Equal(t, []bool{true, false, false}, []bool{items[0].Internal, items[1].Internal, items[2].Internal})
 }
 
 func TestATitleInPlaceOfANoteIsNotAComment(t *testing.T) {

@@ -96,3 +96,13 @@ func TestNewAccount_RefusesALoginNoForgeAllows(t *testing.T) {
 		require.NoError(t, err)
 	}
 }
+
+func TestAccount_RepositoryAtLeavesOutWhereGitLabIsInstalled(t *testing.T) {
+	underPath := forge.Account{Forge: forge.GitLab, BaseURL: "https://git.example.com/GitLab/api/v4"}
+	atRoot := forge.Account{Forge: forge.GitLab, BaseURL: "https://gitlab.example.com/api/v4"}
+	enterprise := forge.Account{Forge: forge.GitHub, BaseURL: "https://github.example.com/api/v3"}
+
+	assert.Equal(t, "octo-org/rocket", underPath.RepositoryAt("gitlab/octo-org/rocket"))
+	assert.Equal(t, "gitlab/octo-org/rocket", atRoot.RepositoryAt("gitlab/octo-org/rocket"))
+	assert.Equal(t, "octo-org/rocket", enterprise.RepositoryAt("octo-org/rocket"))
+}
