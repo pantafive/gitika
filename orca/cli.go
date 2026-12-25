@@ -124,7 +124,7 @@ func (c *CLI) call(ctx context.Context, result any, group, command string, args 
 func DefaultPaths() []string {
 	return []string{
 		"/usr/local/bin/orca", "/Applications/Orca.app/Contents/Resources/bin/orca",
-		filepath.Join(os.Getenv("HOME"), ".local", "bin", "orca-ide"), "/opt/Orca/resources/bin/orca-ide",
+		"/usr/bin/orca-ide", filepath.Join(os.Getenv("HOME"), ".local", "bin", "orca-ide"),
 	}
 }
 

@@ -28,6 +28,8 @@ scenario=$!
 for _ in $(seq 60); do [ -e "$pictures/account-without-a-keyring.png" ] && break; sleep 1; done
 check "the app shows itself" [ -e "$pictures/account-without-a-keyring.png" ]
 check "the next version installs" add ./"$new"/*.$kind
+# The app waits for its window to be closed.
+su jane -c "DISPLAY=:77 xdotool key Escape sleep 1 key Escape"
 sleep 12
 check "the app runs on as the next version" current
 check "the package is removed" remove
