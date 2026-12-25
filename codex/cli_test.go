@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -46,6 +48,27 @@ func TestQueuePassesEventTextAsOneArgumentWithoutRemote(t *testing.T) {
 	require.Len(t, runner.runs, 1)
 	assert.Equal(t, "/opt/homebrew/bin/codex", runner.runs[0].name)
 	assert.Equal(t, []string{"queue", "--thread", "019a-thread", "--message", message}, runner.runs[0].args)
+}
+
+// npm's codex.cmd would pass the text through cmd.exe, which runs what follows a quote and an ampersand.
+func TestQueueOnWindowsKeepsEventTextOutOfABatchFile(t *testing.T) {
+	appData := t.TempDir()
+	script := filepath.Join(appData, "npm", "node_modules", "@openai", "codex", "bin", "codex.js")
+	require.NoError(t, os.MkdirAll(filepath.Dir(script), 0o700))
+	for _, file := range []string{script, filepath.Join(appData, "npm", "codex.cmd")} {
+		require.NoError(t, os.WriteFile(file, nil, 0o600))
+	}
+	runner := &scriptedRunner{}
+	cli := NewCLI("windows", t.TempDir(), func(name string) string { return map[string]string{"APPDATA": appData}[name] }, runner.run, nil)
+	cli.lookPath = func(name string) (string, error) { return filepath.Join("nodejs", name+".exe"), nil }
+	message := `Gitika: 1 new event" & calc.exe & "`
+
+	require.NoError(t, cli.Queue(t.Context(), "019a-thread", message))
+
+	assert.Equal(t, []recordedRun{{
+		name: filepath.Join("nodejs", "node.exe"),
+		args: []string{script, "queue", "--thread", "019a-thread", "--message", message},
+	}}, runner.runs)
 }
 
 func TestQueueReportsCodexRefusal(t *testing.T) {

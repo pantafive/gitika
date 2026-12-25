@@ -152,7 +152,7 @@ func main() {
 	if codexHome == "" {
 		codexHome = filepath.Join(home, ".codex")
 	}
-	codexCLI := codex.NewCLI(home, os.Getenv, codex.ExecRunner(home, toolDirectories...), codex.ExecTalker(home, toolDirectories...))
+	codexCLI := codex.NewCLI(runtime.GOOS, home, os.Getenv, codex.ExecRunner(home, toolDirectories...), codex.ExecTalker(home, toolDirectories...))
 	gitHubCLI := github.NewCLI(github.GHRunner(github.DefaultGHPaths()...))
 	feedback, err := settings.OpenAgentFeedback(filepath.Join(configDirectory, appDirectory, "agent-feedback.jsonl"), time.Now)
 	if err != nil {

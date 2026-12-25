@@ -51,7 +51,21 @@ type CLI struct {
 	talk         Talker
 }
 
-func NewCLI(home string, getenv func(string) string, run CommandRunner, talk Talker) *CLI {
+// Windows reports no execute bits and has no login shell to ask; there npm installs codex as codex.cmd.
+func NewCLI(goos, home string, getenv func(string) string, run CommandRunner, talk Talker) *CLI {
+	if goos == "windows" {
+		return &CLI{
+			candidates: []string{
+				filepath.Join(getenv("LOCALAPPDATA"), "Programs", "OpenAI", "Codex", "bin", "codex.exe"),
+				filepath.Join(getenv("APPDATA"), "npm", "codex.cmd"),
+			},
+			isExecutable: isRegularFile,
+			lookPath:     exec.LookPath,
+			home:         home,
+			run:          run,
+			talk:         talk,
+		}
+	}
 	return &CLI{
 		candidates: []string{
 			filepath.Join(home, ".local", "bin", "codex"),
@@ -142,7 +156,7 @@ func (c *CLI) HookTrust(ctx context.Context) ([]HookState, error) {
 	ctx, cancel := context.WithTimeout(ctx, trustTimeout)
 	defer cancel()
 	var hooks []HookState
-	err = c.talk(ctx, codex, []string{"app-server"}, func(in io.Writer, out *bufio.Reader) error {
+	err = c.talk(ctx, codex.name, codex.args("app-server"), func(in io.Writer, out *bufio.Reader) error {
 		var listErr error
 		hooks, listErr = listHooks(in, out, c.home)
 		return listErr
@@ -158,29 +172,61 @@ func (c *CLI) call(ctx context.Context, args ...string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.run(ctx, codex, args...)
+	return c.run(ctx, codex.name, codex.args(args...)...)
 }
 
-func (c *CLI) locate(ctx context.Context) (string, error) {
+// program is codex, or the interpreter that runs its script.
+type program struct {
+	name   string
+	script []string
+}
+
+func (p program) args(args ...string) []string {
+	return slices.Concat(p.script, args)
+}
+
+func (c *CLI) locate(ctx context.Context) (program, error) {
 	for _, candidate := range c.candidates {
 		if c.isExecutable(candidate) {
-			return candidate, nil
+			return c.programAt(candidate)
 		}
 	}
 	if c.lookPath != nil {
 		if path, err := c.lookPath("codex"); err == nil && filepath.IsAbs(path) {
-			return path, nil
+			return c.programAt(path)
 		}
 	}
 	if c.shell == "" {
-		return "", ErrNotFound
+		return program{}, ErrNotFound
 	}
 	output, err := c.run(ctx, c.shell, "-lc", "command -v codex")
 	path := strings.TrimSpace(string(output))
 	if err != nil || !filepath.IsAbs(path) {
-		return "", ErrNotFound
+		return program{}, ErrNotFound
 	}
-	return path, nil
+	return program{name: path}, nil
+}
+
+// programAt goes around a batch file, the way npm installs codex on Windows: cmd.exe would read quotes and & in an
+// event's text, which strangers write, as commands of its own. The batch file only runs this script in node.
+func (c *CLI) programAt(path string) (program, error) {
+	if extension := strings.ToLower(filepath.Ext(path)); extension != ".cmd" && extension != ".bat" {
+		return program{name: path}, nil
+	}
+	script := filepath.Join(filepath.Dir(path), "node_modules", "@openai", "codex", "bin", "codex.js")
+	if !c.isExecutable(script) {
+		return program{}, fmt.Errorf("%w: %s runs a codex that is not npm's", ErrNotFound, path)
+	}
+	node, err := c.lookPath("node")
+	if err != nil {
+		return program{}, fmt.Errorf("%w: codex needs node: %w", ErrNotFound, err)
+	}
+	return program{name: node, script: []string{script}}, nil
+}
+
+func isRegularFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 func isExecutableFile(path string) bool {
