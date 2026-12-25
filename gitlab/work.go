@@ -129,21 +129,32 @@ func (u workUser) review() inbox.Relation {
 	}
 }
 
+// Work returns an *attention.PartialError with the work it read when GitLab refused a search or did not return some of
+// the details.
 func (c *Client) Work(ctx context.Context) ([]attention.Work, error) {
-	refs, err := c.workRefs(ctx)
+	refs, refused, err := c.workRefs(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var result []attention.Work
+	var unread []inbox.SubjectRef
+	problems := []error{refused}
 	for batch := range slices.Chunk(refs, workBatchSize) {
 		items, err := c.readWork(ctx, batch)
-		if err != nil {
-			return nil, err
+		if err == nil && len(items) != len(batch) {
+			err = errors.New("some discovered gitlab work is inaccessible")
 		}
-		if len(items) != len(batch) {
-			return nil, errors.New("some discovered gitlab work is inaccessible")
+		problems = append(problems, err)
+		for _, ref := range batch {
+			if item, ok := items[ref]; ok {
+				result = append(result, item)
+			} else {
+				unread = append(unread, ref)
+			}
 		}
-		result = append(result, slices.Collect(maps.Values(items))...)
+	}
+	if err := errors.Join(problems...); err != nil {
+		return result, &attention.PartialError{Unread: unread, Err: err}
 	}
 	return result, nil
 }
@@ -201,26 +212,34 @@ func (c *Client) pipelineState(ctx context.Context, ref inbox.SubjectRef) (inbox
 type workSearch struct {
 	path    string
 	subject inbox.Subject
-	filter  string
+	filter  url.Values
 }
 
-func (c *Client) workRefs(ctx context.Context) ([]inbox.SubjectRef, error) {
+// workRefs lists the open work of the account. A search GitLab refused is told apart in refused, unless it refused
+// them all.
+func (c *Client) workRefs(ctx context.Context) (refs []inbox.SubjectRef, refused, err error) {
+	// gitlab.com refuses scope=all for issues. Merge requests to review still need it: the scope reviews_for_me is
+	// unknown to servers before GitLab 19.
 	searches := []workSearch{
-		{"/merge_requests", inbox.SubjectPullRequest, "author_username"},
-		{"/merge_requests", inbox.SubjectPullRequest, "assignee_username"},
-		{"/merge_requests", inbox.SubjectPullRequest, "reviewer_username"},
-		{"/issues", inbox.SubjectIssue, "assignee_username"},
+		{"/merge_requests", inbox.SubjectPullRequest, url.Values{"scope": {"created_by_me"}}},
+		{"/merge_requests", inbox.SubjectPullRequest, url.Values{"scope": {"assigned_to_me"}}},
+		{"/merge_requests", inbox.SubjectPullRequest, url.Values{"scope": {"all"}, "reviewer_username": {c.account.Login}}},
+		{"/issues", inbox.SubjectIssue, url.Values{"scope": {"assigned_to_me"}}},
 	}
 	install, err := url.Parse(strings.TrimSuffix(strings.TrimRight(c.account.BaseURL, "/"), "/api/v4"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	refs := []inbox.SubjectRef{}
 	seen := map[inbox.SubjectRef]bool{}
+	var refusals []error
 	for _, search := range searches {
 		results, err := c.searchWork(ctx, search, install.Path)
 		if err != nil {
-			return nil, fmt.Errorf("discovering gitlab work: %w", err)
+			err = fmt.Errorf("discovering gitlab work: %w", err)
+			if _, isRefusal := errors.AsType[refusal](err); !isRefusal {
+				return nil, nil, err
+			}
+			refusals = append(refusals, err)
 		}
 		for _, ref := range results {
 			if !seen[ref] {
@@ -229,14 +248,16 @@ func (c *Client) workRefs(ctx context.Context) ([]inbox.SubjectRef, error) {
 			}
 		}
 	}
-	return refs, nil
+	refused = errors.Join(refusals...)
+	if len(refusals) == len(searches) {
+		return nil, nil, refused
+	}
+	return refs, refused, nil
 }
 
 func (c *Client) searchWork(ctx context.Context, search workSearch, installPath string) ([]inbox.SubjectRef, error) {
-	query := url.Values{
-		"scope": {"all"}, "state": {"opened"}, search.filter: {c.account.Login},
-		"page": {"1"}, "per_page": {"100"},
-	}
+	query := url.Values{"state": {"opened"}, "page": {"1"}, "per_page": {"100"}}
+	maps.Copy(query, search.filter)
 	var refs []inbox.SubjectRef
 	for pageNumber := 1; ; {
 		var page []workListing

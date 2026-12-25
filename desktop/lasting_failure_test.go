@@ -62,6 +62,31 @@ func TestNeeds_AWorkFailureShowsOnceItLastsUntilARefreshSucceeds(t *testing.T) {
 	assert.Nil(t, state.Accounts[0].WorkError)
 }
 
+func TestNeeds_APartlyReadAccountShowsWhatWasReadAndKeepsTheUnreadCards(t *testing.T) {
+	failing := func(w *attention.Work) { w.Checks = inbox.ChecksFailing }
+	provider := &workProvider{fakeProvider: newProvider()}
+	provider.setWork(janesChange(1, failing), janesChange(2, failing))
+	h := newHarness(t, setup{
+		settings:      withAccounts(janeOnGitHub),
+		tokens:        map[forge.AccountID]string{janeOnGitHub.ID: "ghp-example"},
+		workProviders: map[forge.AccountID]*workProvider{janeOnGitHub.ID: provider},
+	})
+	h.start(t)
+	h.awaitState(t, func(state desktop.State) bool { return isSettled(state) && len(state.Work) == 2 })
+
+	provider.setWork(janesChange(3, failing))
+	provider.failWork(&attention.PartialError{Unread: []inbox.SubjectRef{janesChange(1, failing).SubjectRef}, Err: errors.New("refused")})
+	h.clock.advance(graceTime)
+	state := pollWork(t, h, provider)
+	shown := make([]int, 0, len(state.Work))
+	for _, item := range state.Work {
+		shown = append(shown, item.Number)
+	}
+	assert.ElementsMatch(t, []int{1, 3}, shown, "the closed change goes, the unread one stays")
+	assert.Equal(t, &desktop.Failure{Detail: "refused"}, state.Accounts[0].WorkError)
+	assert.Equal(t, syncTime, state.Accounts[0].WorkSyncedAt)
+}
+
 func TestHistory_AFailureToLoadDetailsShowsOnceItLastsWhileTheListLoads(t *testing.T) {
 	h, github, _ := newHistoryHarness(t)
 	github.mu.Lock()

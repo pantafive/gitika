@@ -13,8 +13,33 @@ import (
 	"github.com/pantafive/gitika/rules"
 )
 
+// WorkSource returns a *PartialError together with the work it read when it could not read all of it.
 type WorkSource interface {
 	Work(context.Context) ([]Work, error)
+}
+
+type PartialError struct {
+	// Unread are open subjects of the account whose details were not read.
+	Unread []inbox.SubjectRef
+	Err    error
+}
+
+func (e *PartialError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *PartialError) Unwrap() error {
+	return e.Err
+}
+
+// Complete adds to the work read what is known from before about the unread subjects.
+func (e *PartialError) Complete(read, known []Work) []Work {
+	for _, work := range known {
+		if slices.Contains(e.Unread, work.SubjectRef) {
+			read = append(read, work)
+		}
+	}
+	return read
 }
 
 // DeploymentSource finds the runs that wait for the account to review their deployment, in the repositories where
