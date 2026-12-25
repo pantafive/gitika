@@ -19,6 +19,8 @@ const (
 type TrayIcons struct {
 	LightTheme []byte
 	DarkTheme  []byte
+	// AnyTheme is the bell on a background of its own, for a panel whose colour is unknown.
+	AnyTheme []byte
 }
 
 type Tray struct {
@@ -33,7 +35,7 @@ type Tray struct {
 }
 
 func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
-	popover := app.Window.NewWithOptions(application.WebviewWindowOptions{
+	options := application.WebviewWindowOptions{
 		Name:             "popover",
 		Width:            popoverWidth,
 		Height:           popoverHeight,
@@ -51,7 +53,12 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 			CollectionBehavior: application.MacWindowCollectionBehaviorCanJoinAllSpaces | application.MacWindowCollectionBehaviorFullScreenAuxiliary,
 		},
 		Windows: application.WindowsWindow{HiddenOnTaskbar: true, BackdropType: application.Acrylic},
-	})
+	}
+	if runtime.GOOS == "windows" {
+		// Windows draws its own close button under the translucent page, frameless or not.
+		options.CloseButtonState = application.ButtonHidden
+	}
+	popover := app.Window.NewWithOptions(options)
 	// Notifications switched back on in System Settings should clear the warning the next time the popover opens.
 	popover.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
 		if runtime.GOOS == "darwin" {
