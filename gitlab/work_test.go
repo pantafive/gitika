@@ -157,6 +157,26 @@ func TestWorkAsksGitLabToLookForConflictsOfTheViewersOwnMergeRequests(t *testing
 	assert.Equal(t, []string{"octo-group/rocket!1", "octo-group/rocket!1"}, asked)
 }
 
+func TestAMergeRequestThatIsMergingCountsAsOpen(t *testing.T) {
+	const listed = `{"iid":%d,"web_url":"https://gitlab.example.com/octo-group/rocket/-/merge_requests/%[1]d"}`
+	const answer = `{"target":{"iid":"%d","title":"Tune valve","state":%q,"webUrl":"https://gitlab.example.com/octo-group/rocket/-/merge_requests/%[1]d"}}`
+	client := newForge(t, map[string]http.HandlerFunc{
+		"GET /api/v4/merge_requests": func(w http.ResponseWriter, _ *http.Request) {
+			writeBody(t, w, "["+fmt.Sprintf(listed, 1)+","+fmt.Sprintf(listed, 2)+"]")
+		},
+		"GET /api/v4/issues": func(w http.ResponseWriter, _ *http.Request) { writeBody(t, w, `[]`) },
+		"POST /api/graphql": func(w http.ResponseWriter, _ *http.Request) {
+			writeBody(t, w, `{"data":{"p0":`+fmt.Sprintf(answer, 1, "opened")+`,"p1":`+fmt.Sprintf(answer, 2, "locked")+`}}`)
+		},
+	})
+
+	work, err := client.Work(t.Context())
+
+	require.NoError(t, err)
+	require.Len(t, work, 2)
+	assert.False(t, work[0].Closed || work[1].Closed)
+}
+
 func TestWorkOfAGitLabInstalledUnderAPathNamesTheProjectAlone(t *testing.T) {
 	const page = "https://example.com/gitlab/octo-group/rocket/-/merge_requests/42"
 	var asked map[string]string

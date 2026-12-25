@@ -85,15 +85,14 @@ type workPayload struct {
 
 func (p workPayload) work(ref inbox.SubjectRef, login string) (attention.Work, error) {
 	iid, err := strconv.Atoi(p.IID)
-	state := strings.ToLower(p.State)
-	if err != nil || iid != ref.Number || p.WebURL == "" ||
-		(state != "opened" && state != "open" && state != "closed" && state != "merged") {
+	state := threadState(strings.ToLower(p.State))
+	if err != nil || iid != ref.Number || p.WebURL == "" || (state != "open" && state != "closed" && state != "merged") {
 		return attention.Work{}, fmt.Errorf("gitlab returned incomplete work details for %s %d", ref.Repository, ref.Number)
 	}
 	work := attention.Work{
 		SubjectRef: ref, Title: p.Title, URL: p.WebURL, Author: p.Author.Username, UpdatedAt: p.UpdatedAt,
 		SubjectState: inbox.SubjectState{
-			Closed: state == "closed" || state == "merged", ClosedAt: cmp.Or(p.MergedAt, p.ClosedAt),
+			Closed: state != "open", ClosedAt: cmp.Or(p.MergedAt, p.ClosedAt),
 			Assigned: p.Assignees.relation(login),
 		},
 		Draft: p.Draft, Conflicts: inbox.Absent, Confidential: p.Confidential,
