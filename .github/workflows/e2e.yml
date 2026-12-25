@@ -2,8 +2,6 @@ name: e2e
 
 # The whole path on real desktops, with a made-up GitHub and a made-up model. Run it before a release.
 on:
-  push:
-    branches: [feat/windows-linux]
   workflow_dispatch:
 
 permissions:
