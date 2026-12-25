@@ -7,12 +7,17 @@ import (
 
 	"github.com/pantafive/gitika/forge"
 
+	"github.com/godbus/dbus/v5"
 	"github.com/zalando/go-keyring"
 
 	"github.com/pantafive/gitika/signin"
 )
 
-var ErrTokenMissing = errors.New("token missing from the keychain")
+var (
+	ErrTokenMissing = errors.New("token missing from the keychain")
+	// ErrNoKeychain is a Linux desktop on which no program keeps passwords.
+	ErrNoKeychain = errors.New("no Secret Service")
+)
 
 type Keychain struct {
 	service string
@@ -42,7 +47,11 @@ func (k *Keychain) SetCredential(id forge.AccountID, credential signin.Credentia
 	if err != nil {
 		return fmt.Errorf("encode credential: %w", err)
 	}
-	if err := keyring.Set(k.service, string(id), string(encoded)); err != nil {
+	err = keyring.Set(k.service, string(id), string(encoded))
+	if problem, ok := errors.AsType[dbus.Error](err); ok && problem.Name == "org.freedesktop.DBus.Error.ServiceUnknown" {
+		return fmt.Errorf("%w: %w", ErrNoKeychain, err)
+	}
+	if err != nil {
 		return fmt.Errorf("store token in keychain: %w", err)
 	}
 	return nil

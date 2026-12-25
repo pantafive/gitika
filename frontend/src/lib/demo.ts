@@ -307,6 +307,7 @@ export class DemoBackend implements Backend {
       agents: this.agents(),
       version: "1.0.0",
       update: this.update,
+      installsUpdates: true,
       systemNotificationsBlocked: this.isNotificationsBlocked,
       launchAtLogin: { isSupported: true, isEnabled: this.launchesAtLogin },
     });

@@ -14,6 +14,8 @@ export const en = {
     "The rules.yaml file changed on disk; your edit was not saved, the screen now shows the file.",
   "error.approval_cleanup_failed": "Approved, but its notifications stay.",
   "error.account_token_cleanup_failed": "Account removed, but its token stays in the keychain.",
+  "error.no_keychain":
+    "No password store runs on this desktop, and Gitika keeps tokens nowhere else. Install GNOME Keyring or KWallet, then try again.",
   "error.update_location":
     "Gitika cannot replace itself where it is now; move it to the Applications folder or reinstall it.",
   "error.update_failed": "The update was not installed; this version keeps working.",
@@ -489,10 +491,14 @@ export const en = {
   "settings.launchAtLogin": "Open at login",
   "settings.version": "Version",
   "settings.version.source": "Built from source",
-  "settings.version.hint": "Gitika looks for a new version once a day. Homebrew can update it too:",
+  "settings.version.hint": "Gitika looks for a new version once a day.",
+  "settings.version.hint.homebrew": "Homebrew can update it too:",
+  "settings.version.hint.manual":
+    "Gitika looks for a new version once a day. Get opens its page, where you download the package and install it; Gitika then starts again by itself.",
   "settings.updatesAutomatically": "Update automatically",
   "settings.updatesAutomatically.hint":
     "A new version installs by itself after the window has been closed for a minute; Gitika then starts again. Otherwise it waits for you to press Update.",
+  "settings.version.get": "Get {version}",
   "settings.version.update": "Update to {version}",
   "settings.version.updating": "Updating…",
   "settings.version.failed": "Update failed",

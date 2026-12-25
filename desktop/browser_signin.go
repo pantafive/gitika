@@ -95,7 +95,7 @@ func (s *Service) renewAccount(account forge.Account, credential signin.Credenti
 	s.writes.Lock()
 	defer s.writes.Unlock()
 	if err := s.deps.Tokens.SetCredential(account.ID, credential); err != nil {
-		return fmt.Errorf("save token: %w", err)
+		return describeTokenError(err)
 	}
 	provider := s.deps.Connect(account, credential)
 	s.update(func() {

@@ -112,6 +112,8 @@ type State struct {
 	// Version is empty for a build from source.
 	Version string       `json:"version"`
 	Update  UpdateStatus `json:"update"`
+	// InstallsUpdates is false where a person installs a release by hand.
+	InstallsUpdates bool `json:"installsUpdates"`
 	// Language is the one the preference resolves to, which the tray and the frontend both speak.
 	Language     i18n.Language   `json:"language"`
 	SignIn       SignInStatus    `json:"signIn"`
@@ -168,6 +170,7 @@ func (s *Service) inboxState() State {
 	state.SystemNotificationsBlocked = s.settings.Preferences.SystemNotifications && s.deps.Notifier.IsBlocked()
 	state.LaunchAtLogin = s.launchAtLogin
 	state.Update = s.release
+	state.InstallsUpdates = s.deps.Updates != nil
 	state.Revision = s.revision
 	state.SignIn = s.signIn.status
 	if state.SignIn.Error != nil {

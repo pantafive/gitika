@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -119,9 +120,12 @@ func (c *CLI) call(ctx context.Context, result any, group, command string, args 
 	return nil
 }
 
-// DefaultPaths are where Orca puts its command: the link it installs, and the app's own copy.
+// DefaultPaths are where Orca puts its command on macOS and Linux: the link it installs, and the app's own copy.
 func DefaultPaths() []string {
-	return []string{"/usr/local/bin/orca", "/Applications/Orca.app/Contents/Resources/bin/orca"}
+	return []string{
+		"/usr/local/bin/orca", "/Applications/Orca.app/Contents/Resources/bin/orca",
+		filepath.Join(os.Getenv("HOME"), ".local", "bin", "orca-ide"), "/opt/Orca/resources/bin/orca-ide",
+	}
 }
 
 // ExecRunner runs the first orca command found at paths. The command gets no more of the environment than it needs:
