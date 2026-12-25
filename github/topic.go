@@ -369,21 +369,25 @@ func (h headCommit) settledAt() time.Time {
 	return slices.MaxFunc(times, time.Time.Compare)
 }
 
+type historyPage[T any] struct {
+	Nodes    []T `json:"nodes"`
+	PageInfo struct {
+		HasPreviousPage bool    `json:"hasPreviousPage"`
+		StartCursor     *string `json:"startCursor"`
+	} `json:"pageInfo"`
+}
+
 type detailPayload struct {
-	Title         string       `json:"title"`
-	Author        actorPayload `json:"author"`
-	URL           string       `json:"url"`
-	State         string       `json:"state"`
-	UpdatedAt     time.Time    `json:"updatedAt"`
-	HeadRefOid    string       `json:"headRefOid"`
-	Mergeable     string       `json:"mergeable"`
-	TimelineItems struct {
-		Nodes []timelineItem `json:"nodes"`
-	} `json:"timelineItems"`
-	Reviews struct {
-		Nodes []reviewPayload `json:"nodes"`
-	} `json:"reviews"`
-	Commits struct {
+	Title         string                     `json:"title"`
+	Author        actorPayload               `json:"author"`
+	URL           string                     `json:"url"`
+	State         string                     `json:"state"`
+	UpdatedAt     time.Time                  `json:"updatedAt"`
+	HeadRefOid    string                     `json:"headRefOid"`
+	Mergeable     string                     `json:"mergeable"`
+	TimelineItems historyPage[timelineItem]  `json:"timelineItems"`
+	Reviews       historyPage[reviewPayload] `json:"reviews"`
+	Commits       struct {
 		TotalCount int `json:"totalCount"`
 		Nodes      []struct {
 			Commit headCommit `json:"commit"`
@@ -401,6 +405,14 @@ func (d detailPayload) head() headCommit {
 		return headCommit{}
 	}
 	return d.Commits.Nodes[0].Commit
+}
+
+// goesOnBefore reports whether an earlier page may hold something dated after since. GitHub lists only such timeline
+// items, but every review, whatever its age.
+func (d detailPayload) goesOnBefore(since time.Time) bool {
+	isOld := func(r reviewPayload) bool { return r.State != reviewPending && !r.SubmittedAt.After(since) }
+	return d.TimelineItems.PageInfo.HasPreviousPage ||
+		d.Reviews.PageInfo.HasPreviousPage && !slices.ContainsFunc(d.Reviews.Nodes, isOld)
 }
 
 // items dates what everyone can see of the topic's timeline and reviews, by ID.
