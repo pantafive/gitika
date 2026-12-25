@@ -1,0 +1,7 @@
+# WebKitGTK shows the window's page in a sandbox made of user namespaces, which Ubuntu gives only to programs with a
+# profile. This one restricts nothing else.
+abi <abi/4.0>,
+
+profile gitika /usr/bin/gitika flags=(unconfined) {
+  userns,
+}
