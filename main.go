@@ -127,6 +127,12 @@ func main() {
 		executable = appDirectory
 	}
 
+	cacheDirectory, err := os.UserCacheDir()
+	if err != nil {
+		logger.Error("cache directory unavailable", "error", err)
+		cacheDirectory = configDirectory
+	}
+
 	var tray *desktop.Tray
 	// A second copy would poll, notify and save settings alongside the first and take its agent socket; it exits
 	// inside application.New, and the running one opens its popover instead.
@@ -135,6 +141,8 @@ func main() {
 		Logger: logger,
 		Assets: application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 		Mac:    application.MacOptions{ActivationPolicy: application.ActivationPolicyAccessory},
+		// By default the browser's cache goes to the roaming profile, in a folder named gitika.exe.
+		Windows: application.WindowsOptions{WebviewUserDataPath: filepath.Join(cacheDirectory, appDirectory)},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: bundleIdentifier,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
