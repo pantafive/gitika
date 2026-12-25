@@ -140,6 +140,10 @@ func (u *Updater) Download(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The module would go on with the release it saw before.
+	if version == "" {
+		return errors.New("the release on offer is gone")
+	}
 	if u.requirement != "" {
 		// A bundle that belongs to someone else, or a read-only volume, is found before the app quits for nothing.
 		file, err := os.OpenFile(filepath.Join(u.target, "Contents", "Info.plist"), os.O_WRONLY, 0)
