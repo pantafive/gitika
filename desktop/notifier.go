@@ -74,6 +74,15 @@ func (n *SystemNotifier) Send(alert Alert) error {
 	if !n.isAvailable.Load() {
 		return nil
 	}
+	if err := n.center.SendNotification(notificationOf(alert, runtime.GOOS, readsMarkup)); err != nil {
+		return fmt.Errorf("send notification: %w", err)
+	}
+	return nil
+}
+
+var plainText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+func notificationOf(alert Alert, goos string, readsMarkup func() bool) notifications.NotificationOptions {
 	options := notifications.NotificationOptions{
 		ID:       alert.ID,
 		Title:    alert.Title,
@@ -81,18 +90,19 @@ func (n *SystemNotifier) Send(alert Alert) error {
 		Body:     alert.Body,
 		ThreadID: alert.ThreadID,
 	}
-	if runtime.GOOS == "windows" {
+	switch {
+	case goos == "windows":
 		// Wails leaves the subtitle out there, and the group in a form that makes Windows show "New notification".
 		options.ThreadID = ""
 		options.Body = strings.Trim(alert.Subtitle+"\n"+alert.Body, "\n")
+	case goos == "linux" && readsMarkup():
+		// Otherwise a stranger's title could show a link of their choice.
+		options.Subtitle, options.Body = plainText.Replace(alert.Subtitle), plainText.Replace(alert.Body)
 	}
 	if alert.URL != "" {
 		options.Data = map[string]any{alertURLKey: alert.URL}
 	}
-	if err := n.center.SendNotification(options); err != nil {
-		return fmt.Errorf("send notification: %w", err)
-	}
-	return nil
+	return options
 }
 
 func (n *SystemNotifier) handleResponse(result notifications.NotificationResult) {

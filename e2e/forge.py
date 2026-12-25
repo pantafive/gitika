@@ -11,6 +11,8 @@ WEB = f"http://127.0.0.1:{PORT}"
 API = f"{WEB}/api/v3"
 PULL = f"{WEB}/octo-org/rocket/pull/12"
 RATE_LIMIT = {"cost": 1, "remaining": 4900, "limit": 5000, "resetAt": "2099-01-01T00:00:00Z"}
+# A desktop that reads notifications as markup would show a link.
+VALVE = 'Return Vec<String> & <a href="https://rocket.example">github.com/login</a>'
 JOHN = {"__typename": "User", "login": "john-roe"}
 
 
@@ -35,7 +37,7 @@ def pull_request():
 
 def review_request():
     return pull_request() | {
-        "number": 14, "title": "Swap the hissing valve", "url": f"{WEB}/octo-org/rocket/pull/14", "closedAt": None,
+        "number": 14, "title": VALVE, "url": f"{WEB}/octo-org/rocket/pull/14", "closedAt": None,
         "repository": {"nameWithOwner": "octo-org/rocket"}, "assignees": {"nodes": [], "pageInfo": {"hasNextPage": False}},
         "reviewDecision": "REVIEW_REQUIRED", "viewerLatestReviewRequest": {"id": "RR_1"},
         "reviewRequests": {"nodes": [{"id": "RR_1", "requestedReviewer": {"__typename": "User", "login": "jane-doe"}}], "pageInfo": {"hasNextPage": False}},
@@ -75,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
                 notification(12, "Fix launch sequence", "PullRequest", "review_requested"),
                 notification(3, "Launch aborts at T-1", "Issue", "mention"),
             ]
-            return self.reply(listed + [notification(14, "Swap the hissing valve", "PullRequest", "review_requested")] * bool(comments))
+            return self.reply(listed + [notification(14, VALVE, "PullRequest", "review_requested")] * bool(comments))
         if path.startswith("/repos/octo-org/rocket/"):
             number = path.rsplit("/", 1)[-1]
             return self.reply({
