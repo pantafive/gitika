@@ -57,6 +57,22 @@ func TestEventsForAStoppedChatWakeIt(t *testing.T) {
 	assert.Empty(t, hub.BeginWakes(), "the chat has yet to come back for the first event")
 }
 
+func TestChatIsWokenAfterItsSessionWasResumedWithoutNamingIt(t *testing.T) {
+	at := &clock{now: subscribedAt}
+	hub := agentdelivery.NewHub(at.read)
+	stopChat(t, hub, toJane)
+	elsewhere := hub.Connect("claude-code", "secretary", func(watch.Event) {})
+	elsewhere.SetChat("")
+	elsewhere.Close()
+	at.now = at.now.Add(time.Hour)
+
+	hub.PublishMentions(janeOnGitHub, "jane-doe", []inbox.Notification{mention("9001", at.now)})
+
+	wakes := hub.BeginWakes()
+	require.Len(t, wakes, 1)
+	assert.Equal(t, assistantChat, wakes[0].Chat)
+}
+
 // wakesWithin runs the hub's clock and returns how long after its start each wake came; Orca accepts every one.
 func wakesWithin(hub *agentdelivery.Hub, at *clock, span time.Duration) []time.Duration {
 	var after []time.Duration

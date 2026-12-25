@@ -14,9 +14,6 @@ import (
 	"github.com/pantafive/gitika/agentdelivery"
 )
 
-// ChatVariable is where Orca gives the processes of a chat its ID.
-const ChatVariable = "ORCA_AGENT_SESSION_ID"
-
 const (
 	addressPrefix = "orca_session_id:"
 	wakeTimeout   = 30 * time.Second

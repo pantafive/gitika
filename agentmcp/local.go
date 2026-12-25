@@ -24,7 +24,7 @@ func RunLocal(ctx context.Context, options LocalOptions) error {
 	return Run(ctx, Options{
 		Stdin: os.Stdin, Stdout: os.Stdout, Log: options.Log, Session: os.Getenv("CLAUDE_CODE_SESSION_ID"),
 		Process:    os.Getppid(),
-		Chat:       os.Getenv(orca.ChatVariable),
+		Chat:       orca.ChatOf(ctx, os.Getppid()),
 		Repository: &codex.Repository{Run: runRepositoryCommand, Now: time.Now, Interval: 30 * time.Second},
 		Dial: func() (net.Conn, error) {
 			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", options.SocketPath)
