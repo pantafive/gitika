@@ -60,6 +60,10 @@ sleep 10
 "$app"
 window updated
 picture the-new-version
+reg add 'HKLM\Software\Policies\Microsoft\Edge' /v HideFirstRunExperience /t REG_DWORD /d 1 /f
+window signin
+sleep 3
+picture browser-sign-in
 ls -la "$(dirname "$app")"
 
 "$(dirname "$app")/uninstall.exe" /S
