@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/pantafive/gitika/forge"
 
@@ -17,6 +18,8 @@ var (
 	ErrTokenMissing = errors.New("token missing from the keychain")
 	// ErrNoKeychain is a Linux desktop on which no program keeps passwords.
 	ErrNoKeychain = errors.New("no Secret Service")
+	// ErrKeychainLocked is a Linux keychain that the person was asked to unlock and did not.
+	ErrKeychainLocked = errors.New("the keychain stays locked")
 )
 
 type Keychain struct {
@@ -31,6 +34,10 @@ func (k *Keychain) Credential(id forge.AccountID) (signin.Credential, error) {
 	stored, err := keyring.Get(k.service, string(id))
 	if errors.Is(err, keyring.ErrNotFound) {
 		return signin.Credential{}, ErrTokenMissing
+	}
+	// The library has no error value for it.
+	if err != nil && strings.HasPrefix(err.Error(), "failed to unlock correct collection") {
+		return signin.Credential{}, fmt.Errorf("%w: %w", ErrKeychainLocked, err)
 	}
 	if err != nil {
 		return signin.Credential{}, fmt.Errorf("read token from keychain: %w", err)
