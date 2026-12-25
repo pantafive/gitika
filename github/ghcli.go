@@ -28,7 +28,10 @@ type CLIAccount struct {
 // CLIRunner runs gh with the given arguments and returns its standard output, also when gh exits non-zero.
 type CLIRunner func(ctx context.Context, args ...string) ([]byte, error)
 
-func DefaultGHPaths() []string {
+func DefaultGHPaths(goos string) []string {
+	if goos == "windows" {
+		return nil
+	}
 	return slices.Clone(defaultGHPaths)
 }
 

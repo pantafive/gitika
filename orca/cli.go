@@ -120,8 +120,12 @@ func (c *CLI) call(ctx context.Context, result any, group, command string, args 
 	return nil
 }
 
-// DefaultPaths are where Orca puts its command on macOS and Linux: the link it installs, and the app's own copy.
-func DefaultPaths() []string {
+// DefaultPaths are where Orca puts its command on macOS and Linux: the link it installs, and the app's own copy. On
+// Windows everyone who uses the computer could create these folders.
+func DefaultPaths(goos string) []string {
+	if goos == "windows" {
+		return nil
+	}
 	return []string{
 		"/usr/local/bin/orca", "/Applications/Orca.app/Contents/Resources/bin/orca",
 		"/usr/bin/orca-ide", filepath.Join(os.Getenv("HOME"), ".local", "bin", "orca-ide"),
