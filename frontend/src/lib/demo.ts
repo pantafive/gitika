@@ -44,6 +44,7 @@ import { hostOf, webHome } from "./vocabulary";
 const minute = 60_000;
 const syncDuration = 1200;
 const minimumTokenLength = 8;
+const signInAnswer = 300;
 const signInApproval = 3000;
 const signInLifetime = 15 * minute;
 
@@ -332,6 +333,11 @@ export class DemoBackend implements Backend {
 
   async startSignIn(forge: Forge): Promise<void> {
     clearTimeout(this.signInTimer);
+    const starting = { ...idleSignIn, forge, isActive: true };
+    this.signIn = starting;
+    this.changed();
+    await new Promise((resolve) => setTimeout(resolve, signInAnswer));
+    if (this.signIn !== starting) return;
     this.signIn = {
       forge,
       userCode: forge === Forge.GitLab ? "" : this.signInContent.userCode,

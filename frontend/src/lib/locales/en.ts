@@ -215,6 +215,7 @@ export const en = {
   "addAccount.token": "Personal access token",
   "addAccount.token.keychain": "The token is kept in the system keychain.",
   "addAccount.token.create": "Create a token on {host}",
+  "addAccount.connecting": "Connecting…",
   "addAccount.checking": "Checking…",
   "addAccount.tokenReplaced": "{login} now signs in with the new token.",
 
@@ -385,7 +386,7 @@ export const en = {
   "ruleEditor.audience.hint": "Agent rules apply to all sessions, including future ones.",
   "ruleEditor.agentDelivery": "AI agent sessions",
   "ruleEditor.then": "Delivery",
-  "ruleEditor.markRead": "Mark as read on GitHub/GitLab",
+  "ruleEditor.markRead": "Mark as read on GitHub",
   "ruleEditor.when": "Match events",
   "ruleEditor.when.hint":
     "Fill only what matters: empty fields match anything, filled ones must all match.",

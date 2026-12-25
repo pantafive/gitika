@@ -39,6 +39,8 @@
   let accountsBeforeSignIn: Set<string> | null = null;
 
   let signIn = $derived(store.state.signIn);
+  // Until the forge answers there is nothing to show but the button that was pressed.
+  let isAwaitingBrowser = $derived(signIn.isActive && signIn.verificationUrl !== "");
   let canSignIn = $derived(store.state.signInForges.includes(forge));
   let isShowingTokenForm = $derived(!canSignIn || isUsingToken);
   let signInError = $derived(
@@ -119,7 +121,7 @@
 </script>
 
 <Sheet title={t("addAccount.title")} onclose={close}>
-  {#if signIn.isActive}
+  {#if isAwaitingBrowser}
     <SignInCode
       {signIn}
       isCopied={copiedCode === signIn.userCode}
@@ -138,12 +140,17 @@
         <button
           type="button"
           class="button primary sign-in"
+          disabled={signIn.isActive}
           onclick={() => signInStep(store.startSignIn(forge))}
         >
           <ForgeBadge {forge} size={20} />
-          {signInError
-            ? t("addAccount.retry")
-            : t("addAccount.signIn", { forge: forgeNames[forge] })}
+          {#if signIn.isActive}
+            {t("addAccount.connecting")}
+          {:else if signInError}
+            {t("addAccount.retry")}
+          {:else}
+            {t("addAccount.signIn", { forge: forgeNames[forge] })}
+          {/if}
         </button>
         <HelpPopover
           title={t("common.help", {
@@ -217,11 +224,11 @@
   {/if}
 
   {#snippet footer()}
-    {#if error && isShowingTokenForm && !signIn.isActive}
+    {#if error && isShowingTokenForm && !isAwaitingBrowser}
       <p class="error-text" role="alert">{error}</p>
     {/if}
     <div class="buttons">
-      {#if signIn.isActive}
+      {#if isAwaitingBrowser}
         <button type="button" class="button" onclick={() => signInStep(store.cancelSignIn())}>
           {t("common.cancel")}
         </button>
@@ -232,7 +239,7 @@
             type="submit"
             form="account-form"
             class="button primary"
-            disabled={isBusy || token.trim() === ""}
+            disabled={isBusy || signIn.isActive || token.trim() === ""}
           >
             {isBusy ? t("addAccount.checking") : t("common.add")}
           </button>
