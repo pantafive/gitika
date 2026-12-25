@@ -97,8 +97,15 @@ wait $running
 : >"$pictures/forge.log"
 launch
 check "the token survives a restart" grep -q "GET /api/v3/notifications" "$pictures/forge.log"
-"$app"
+if [ "$desktop" = XFCE ]; then # the bell in the default panel
+  xdotool mousemove 1113 13 click 3 sleep 1
+  picture tray-menu
+  xdotool key Escape sleep 1 mousemove 1113 13 click 1
+else
+  "$app"
+fi
 sleep 2
+picture tray-click
 xdotool key ctrl+2 sleep 1
 picture after-restart
 xdotool key ctrl+4 sleep 1
