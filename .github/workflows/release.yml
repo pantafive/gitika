@@ -151,6 +151,11 @@ jobs:
           SHA256: ${{ needs.release.outputs.dmg-sha256 }}
         run: |
           VERSION=${GITHUB_REF_NAME#v}
+          # Re-running this job of an older release must not bring the older version back.
+          if ! { sed -n 's/^  version "\(.*\)"$/\1/p' Casks/gitika.rb; echo "$VERSION"; } | sort -VC; then
+            echo "Cask is newer than $VERSION"
+            exit 0
+          fi
           sed -i \
             -e "s/^  version .*/  version \"$VERSION\"/" \
             -e "s/^  sha256 .*/  sha256 \"$SHA256\"/" Casks/gitika.rb
