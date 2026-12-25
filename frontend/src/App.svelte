@@ -35,6 +35,7 @@
 
   let screen: Screen = $state(screenFromHash());
   let navigation: HTMLElement;
+  const isMac = navigator.userAgent.includes("Mac OS");
   let isAddingAccount = $state(false);
   let tabCounts: Partial<Record<Screen, number>> = $derived({
     work: store.state.needsYou,
@@ -115,7 +116,7 @@
         class="icon-button"
         class:spinning={store.isSyncing}
         aria-label={t("app.refresh")}
-        title={t("app.refresh.shortcut")}
+        title={t("app.refresh.shortcut", { keys: isMac ? "⌘R" : "Ctrl+R" })}
         onclick={refresh}
       >
         <RefreshCw size={16} />

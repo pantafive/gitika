@@ -174,7 +174,7 @@ export const en = {
   "problems.source.update": "Update",
   "problems.source.events": "Events",
   "problems.source.needsYou": "Needs you",
-  "app.refresh.shortcut": "Refresh (⌘R)",
+  "app.refresh.shortcut": "Refresh ({keys})",
 
   "accounts.keychain": "Tokens stay in the system keychain.",
   "accounts.add": "Add account",
