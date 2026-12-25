@@ -67,6 +67,11 @@ picture browser-sign-in
 ls -la "$(dirname "$app")"
 
 "$(dirname "$app")/uninstall.exe" /S
+# An agent starts the program again while the uninstaller disconnects it.
+runs() { tasklist | grep -qi gitika.exe; }
+for _ in $(seq 60); do runs || break; done
+for _ in $(seq 60); do runs && break; done
+sleep 600 | "$app" mcp >/dev/null &
 sleep 30
 picture removed
 gone() { ! "$@" | grep -i gitika; }

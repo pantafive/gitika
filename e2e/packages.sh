@@ -21,9 +21,17 @@ check() { local what=$1; shift; if "$@"; then echo "ok: $what"; else echo "FAILE
 current() { readlink /proc/$(pgrep -xo gitika)/exe | grep -x /usr/bin/gitika; }
 
 useradd -m jane
+# A program in a folder that only a login shell of hers adds to PATH.
+mkdir /home/jane/bin
+cat >/home/jane/bin/claude <<'EOF'
+#!/bin/sh
+echo "$*" >>~/claude-calls
+printf 'Scope: User config\nCommand: /usr/bin/gitika\nArgs: mcp\n'
+EOF
+chmod +x /home/jane/bin/claude
 mkdir -p "$pictures" && chown jane "$pictures"
 check "the package installs" add ./"$old"/*.$kind
-su jane -c "KEEP=1 dbus-run-session -- e2e/linux.sh none /usr/bin/gitika '$pictures'" &
+su jane -c "dbus-run-session -- e2e/linux.sh none /usr/bin/gitika '$pictures'" &
 scenario=$!
 for _ in $(seq 60); do [ -e "$pictures/account-without-a-keyring.png" ] && break; sleep 1; done
 check "the app shows itself" [ -e "$pictures/account-without-a-keyring.png" ]
@@ -34,6 +42,7 @@ sleep 12
 check "the app runs on as the next version" current
 check "the package is removed" remove
 sleep 2
+check "Claude Code is asked to forget it" grep "mcp remove gitika" /home/jane/claude-calls
 check "the app ended" sh -c '! pgrep -x gitika'
 check "the scenario ends well" wait $scenario
 exit $failed
