@@ -16,7 +16,7 @@ import (
 )
 
 func TestAgentReadsRestWhenHalfOfTheRateLimitIsSpent(t *testing.T) {
-	reset := time.Now().Add(40 * time.Second).Truncate(time.Second)
+	reset := time.Now().Add(58 * time.Second).Truncate(time.Second)
 	remaining := 50
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("RateLimit-Limit", "100")
@@ -31,6 +31,9 @@ func TestAgentReadsRestWhenHalfOfTheRateLimitIsSpent(t *testing.T) {
 
 	catch, _ := watcher.Poll(t.Context(), topics)
 	assert.Zero(t, catch.RetryAt)
+	scanned, err := watcher.ReadRepository(t.Context(), watch.RepositoryScope{Account: testAccount, Repository: "octo-group/rocket"}, nil)
+	require.NoError(t, err)
+	assert.WithinDuration(t, time.Now().Add(50*time.Second), scanned.RetryAt, 2*time.Second, "a scan comes once a minute")
 
 	remaining = 49
 	catch, _ = watcher.Poll(t.Context(), topics)

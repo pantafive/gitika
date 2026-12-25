@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,7 +35,8 @@ const issueHeadFields = headFields + ` confidential labels { nodes { title } }`
 const mergeRequestHeadFields = headFields + ` conflicts mergeStatusEnum diffHeadSha headPipeline { id path status finishedAt
   jobs(statuses: [FAILED], retried: false, first: 20) { nodes { id name finishedAt webPath allowFailure } } }`
 
-const topicNotesFields = `notes(last: 100) { nodes {
+// topicNotesFields takes the cursor of the page after the one it reads, null for the newest.
+const topicNotesFields = `notes(last: 100, before: %s) { pageInfo { hasPreviousPage startCursor } nodes {
   id url body createdAt system internal author { username bot } position { filePath newLine oldLine } systemNoteMetadata { action }
 } }`
 
@@ -363,7 +365,7 @@ func (w *Watcher) read(
 
 // changes returns the events the previous snapshot has not seen, oldest first, and the snapshot that has.
 func (w *Watcher) changes(ctx context.Context, topic watch.Topic, head topicHead, previous topicSnapshot) ([]watch.Event, topicSnapshot, error) {
-	happened, err := w.activity(ctx, topic, head)
+	happened, err := w.activity(ctx, topic, head, previous)
 	if err != nil {
 		return nil, topicSnapshot{}, err
 	}
@@ -396,15 +398,13 @@ func (w *Watcher) changes(ctx context.Context, topic watch.Topic, head topicHead
 	return events, next, nil
 }
 
-func (w *Watcher) activity(ctx context.Context, topic watch.Topic, head topicHead) ([]watch.Event, error) {
-	read, err := readTopics[struct {
-		Notes struct{ Nodes []notePayload }
-	}](ctx, w.client, []watch.Topic{topic}, topicNotesFields, topicNotesFields)
+func (w *Watcher) activity(ctx context.Context, topic watch.Topic, head topicHead, previous topicSnapshot) ([]watch.Event, error) {
+	notes, err := w.notesSince(ctx, topic, previous)
 	if err != nil {
 		return nil, err
 	}
 	events := head.checks()
-	for _, note := range read[topic].Notes.Nodes {
+	for _, note := range notes {
 		if event, ok := note.event(topic); ok {
 			events = append(events, event)
 		}
@@ -425,4 +425,36 @@ func (w *Watcher) activity(ctx context.Context, topic watch.Topic, head topicHea
 		}
 	}
 	return events, nil
+}
+
+// notesSince reads the notes of a topic page by page, back to one the previous snapshot covers.
+func (w *Watcher) notesSince(ctx context.Context, topic watch.Topic, previous topicSnapshot) ([]notePayload, error) {
+	var notes []notePayload
+	isCovered := func(note notePayload) bool {
+		return previous.seen[note.stableID()] || !note.CreatedAt.After(previous.since)
+	}
+	for before := "null"; ; {
+		fields := fmt.Sprintf(topicNotesFields, before)
+		read, err := readTopics[struct {
+			Notes struct {
+				PageInfo struct {
+					HasPreviousPage bool
+					StartCursor     string
+				}
+				Nodes []notePayload
+			}
+		}](ctx, w.client, []watch.Topic{topic}, fields, fields)
+		if err != nil {
+			return nil, err
+		}
+		page, ok := read[topic]
+		if !ok {
+			return nil, missingTopic(topic)
+		}
+		notes = append(page.Notes.Nodes, notes...)
+		if !page.Notes.PageInfo.HasPreviousPage || slices.ContainsFunc(page.Notes.Nodes, isCovered) {
+			return notes, nil
+		}
+		before = strconv.Quote(page.Notes.PageInfo.StartCursor)
+	}
 }

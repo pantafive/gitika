@@ -2,9 +2,11 @@ package gitlab_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -78,13 +80,23 @@ func (f *watchForge) answer(t *testing.T, w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if strings.Contains(request.Query, "notes(last: 100)") {
+	if _, page, readsNotes := strings.Cut(request.Query, "notes(last: 100, before: "); readsNotes {
 		f.activityReads++
 		if f.refusesNotes {
 			http.Error(w, `{"message":"502 Bad Gateway"}`, http.StatusBadGateway)
 			return
 		}
-		writeBody(t, w, `{"data":{"t0":{"topic":{"notes":{"nodes":[`+strings.Join(f.notes, ",")+`]}}}}}`)
+		// The cursor of the fake is the index of the oldest note of the page read before.
+		end := len(f.notes)
+		if cursor, isOlder := strings.CutPrefix(page, `"`); isOlder {
+			cursor, _, _ = strings.Cut(cursor, `"`)
+			var err error
+			end, err = strconv.Atoi(cursor)
+			assert.NoError(t, err)
+		}
+		start := max(0, end-100)
+		writeBody(t, w, fmt.Sprintf(`{"data":{"t0":{"topic":{"notes":{"pageInfo":{"hasPreviousPage":%t,"startCursor":"%d"},"nodes":[%s]}}}}}`,
+			start > 0, start, strings.Join(f.notes[start:end], ",")))
 		return
 	}
 	var topics []string
@@ -405,6 +417,32 @@ func TestPollKeepsAChangeItCouldNotReadForTheNextPoll(t *testing.T) {
 	assert.Len(t, poll(t, watcher, valveMR), 1)
 }
 
+func TestEveryNoteOfALongAbsenceIsReported(t *testing.T) {
+	fake, watcher := newWatchForge(t)
+	comment := func(id int) string { return watchedNote(strconv.Itoa(id), "sam-lee", "comment", nil) }
+	for id := range 250 {
+		fake.notes = append(fake.notes, watchedNote(strconv.Itoa(id), "sam-lee", "comment", changes{"createdAt": at(-5)}))
+	}
+	poll(t, watcher, valveMR)
+	assert.Equal(t, 1, fake.activityReads, "the first sight needs no history")
+
+	for id := 250; id < 500; id++ {
+		fake.notes = append(fake.notes, comment(id))
+	}
+	catch, err := watcher.Since(t.Context(), []watch.Topic{valveMR}, at(0))
+	require.NoError(t, err)
+	assert.Len(t, catch.Events, 250)
+
+	fake.head = headJSON("mergeRequestHead", 10, nil)
+	assert.Len(t, poll(t, watcher, valveMR), 250)
+
+	fake.activityReads = 0
+	fake.head = headJSON("mergeRequestHead", 11, nil)
+	fake.notes = append(fake.notes, comment(500))
+	assert.Len(t, poll(t, watcher, valveMR), 1)
+	assert.Equal(t, 1, fake.activityReads, "what was seen is not read again")
+}
+
 func TestPollReportsATopicGitLabDoesNotShowNextToTheOthers(t *testing.T) {
 	fake, watcher := newWatchForge(t)
 	gone := valveMR
@@ -439,6 +477,21 @@ func TestSinceReportsWhatIsDatedAfterTheMoment(t *testing.T) {
 	assert.Equal(t, []told{passed, comment}, after(5))
 	assert.Equal(t, []told{comment}, after(8))
 	assert.Empty(t, poll(t, watcher, valveMR), "what Since reported is not reported again")
+}
+
+func TestSinceNamesAnEventAsThePollThatReportedIt(t *testing.T) {
+	fake, watcher := newWatchForge(t)
+	poll(t, watcher, valveMR)
+	fake.head = headJSON("mergeRequestHead", 10, changes{"headPipeline": pipelineJSON("SUCCESS", at(7))})
+	fake.notes = []string{watchedNote("2", "sam-lee", "comment", nil)}
+	fake.states = []string{changeJSON("stateEvents.closed", 3, 9)}
+	reported := poll(t, watcher, valveMR)
+	require.Len(t, reported, 3)
+
+	catch, err := watcher.Since(t.Context(), []watch.Topic{valveMR}, at(1))
+
+	require.NoError(t, err)
+	assert.Equal(t, reported, catch.Events, "a returning session is given an event once by its ID")
 }
 
 func TestLookupTypedTellsAMergeRequestFromTheIssueOfItsNumber(t *testing.T) {

@@ -20,7 +20,7 @@ type repositoryThread struct {
 
 // ReadRepository reads the newest threads down to the marks.
 func (w *Watcher) ReadRepository(ctx context.Context, scope watch.RepositoryScope, marks *watch.RepositoryMarks) (read watch.RepositoryRead, err error) {
-	defer func() { read.RetryAt = w.client.pace.rest() }()
+	defer func() { read.RetryAt = w.client.pace.nextScan() }()
 	const fields = `id iid webUrl title description state createdAt author { username bot }`
 	issues := threadList{project: scope.Repository, field: "issues", fields: fields + " confidential"}
 	if err := w.readNewest(ctx, issues, watch.TopicIssue, marks, &read); err != nil {

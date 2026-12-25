@@ -34,8 +34,11 @@ func RunLocal(ctx context.Context, options LocalOptions) error {
 	})
 }
 
+// repositoryCommandTimeout leaves room for glab, which takes several seconds to answer from gitlab.com.
+const repositoryCommandTimeout = 20 * time.Second
+
 func runRepositoryCommand(ctx context.Context, directory string, arguments ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, repositoryCommandTimeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, arguments[0], arguments[1:]...) //nolint:gosec // fixed git, gh and glab arguments; no shell
 	command.Dir = directory
