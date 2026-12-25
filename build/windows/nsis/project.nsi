@@ -21,6 +21,7 @@ VIAddVersionKey "ProductName" "${INFO_PRODUCTNAME}"
 
 !define MUI_ICON "..\icon.ico"
 !define MUI_UNICON "..\icon.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "side.bmp"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXECUTABLE}"
 !define MUI_FINISHPAGE_TEXT "Gitika lives in the tray, next to the clock. Windows may keep its icon behind the arrow there: drag it out to see the number of things that need you."
 !insertmacro MUI_PAGE_INSTFILES
@@ -42,7 +43,6 @@ FunctionEnd
 
 Section
     !insertmacro wails.setShellContext
-    !insertmacro wails.webview2runtime
     !insertmacro stopGitika
     SetOutPath $INSTDIR
     !insertmacro wails.files

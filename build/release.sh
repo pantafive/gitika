@@ -12,7 +12,6 @@ mkdir -p dist
 case $system in
 windows)
 	cd build/windows/nsis
-	wails3 generate webview2bootstrapper -dir .
 	makensis -V2 "-DINFO_PRODUCTVERSION=$version" -DARG_WAILS_AMD64_BINARY=../../../bin/gitika.exe project.nsi
 	cd ../../..
 	mv bin/Gitika-Setup.exe dist/

@@ -74,4 +74,6 @@ check "Codex has no hook of it" gone cat ~/.codex/hooks.json
 check "Codex has no server of it" gone cat ~/.codex/config.toml
 check "nothing starts at login" gone reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run'
 check "Windows does not list it" gone reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+check "a person without administrator rights installs and removes it" \
+  powershell -NoProfile -File "$(cygpath -m "$here/ordinary-user.ps1")" "$(cygpath -w "$setup")"
 exit $failed
