@@ -63,6 +63,13 @@ const steps = {
     await version.scrollIntoViewIfNeeded();
     await picture("window-the-new-version");
   },
+  async signin() {
+    await page.getByRole("button", { name: "Add account" }).first().click();
+    await tab("GitLab (experimental)");
+    await page.locator("button.sign-in").click();
+    await page.getByText("Signed in as jane-doe").first().waitFor();
+    await picture("window-gitlab-account");
+  },
   async refresh() {
     await page.getByRole("button", { name: "Refresh" }).click();
     await page.keyboard.press("Escape");

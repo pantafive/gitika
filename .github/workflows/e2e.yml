@@ -80,16 +80,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${{ matrix.packages }} \
-            ./9.0.0/*.deb xvfb xdotool imagemagick dbus-x11 adwaita-icon-theme fonts-dejavu libsecret-tools
+            ./9.0.0/*.deb xvfb xdotool imagemagick dbus-x11 adwaita-icon-theme fonts-dejavu libsecret-tools libnss3-tools
           npm install -g @anthropic-ai/claude-code @openai/codex
       - name: Run
         env:
           INDICATOR: ${{ matrix.indicator }}
         run: |
-          sudo e2e/releases.sh 9.0.1 "$PWD/9.0.1" >releases.log 2>&1 &
+          sudo e2e/internet.sh 9.0.1 "$PWD/9.0.1" >internet.log 2>&1 &
           PATH=/usr/bin:$PATH timeout 500 dbus-run-session -- e2e/linux.sh ${{ matrix.desktop }} /usr/bin/gitika pictures "$PWD/9.0.1"
       - if: always()
-        run: tail -n 40 pictures/*.log releases.log
+        run: tail -n 40 pictures/*.log internet.log
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "${{ matrix.name }}", path: pictures }
@@ -137,11 +137,11 @@ jobs:
         shell: bash
         timeout-minutes: 12
         run: |
-          e2e/releases.sh 9.0.1 9.0.1 >releases.log 2>&1 &
+          e2e/internet.sh 9.0.1 9.0.1 >internet.log 2>&1 &
           e2e/windows.sh 9.0.0/Gitika-Setup.exe pictures
       - if: always()
         shell: bash
-        run: tail -n 40 pictures/*.log releases.log
+        run: tail -n 40 pictures/*.log internet.log
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: windows, path: pictures }
