@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -63,18 +64,36 @@ func zipped(t *testing.T, program string) []byte {
 // publishFiles serves a release that holds the files.
 func publishFiles(t *testing.T, files map[string]string) string {
 	t.Helper()
+	api, _ := publishInTurn(t, listing{newest, files})
+	return api
+}
+
+type listing struct {
+	version string
+	files   map[string]string
+}
+
+// publishInTurn serves the first release as the latest one, and the next one after each call of the function it returns.
+func publishInTurn(t *testing.T, releases ...listing) (api string, turn func()) {
+	t.Helper()
 	mux := http.NewServeMux()
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	assets := []string{fmt.Sprintf(`{"name": "Gitika-%s.zip"}`, newest)}
-	for name, content := range files {
-		assets = append(assets, fmt.Sprintf(`{"name": %q, "url": "%s/%s"}`, name, server.URL, name))
-		mux.HandleFunc("/"+name, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(content)) })
+	for _, release := range releases {
+		for name, content := range release.files {
+			mux.HandleFunc("/"+name, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(content)) })
+		}
 	}
+	var current atomic.Int32
 	mux.HandleFunc("/repos/pantafive/gitika/releases/latest", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprintf(w, `{"tag_name": "v%s", "assets": [%s]}`, newest, strings.Join(assets, ","))
+		latest := releases[current.Load()]
+		assets := []string{fmt.Sprintf(`{"name": "Gitika-%s.zip"}`, latest.version)}
+		for name := range latest.files {
+			assets = append(assets, fmt.Sprintf(`{"name": %q, "url": "%s/%s"}`, name, server.URL, name))
+		}
+		_, _ = fmt.Fprintf(w, `{"tag_name": "v%s", "assets": [%s]}`, latest.version, strings.Join(assets, ","))
 	})
-	return server.URL
+	return server.URL, func() { current.Add(1) }
 }
 
 func signedOptions(t *testing.T, api string, keys []byte) update.Options {
@@ -132,6 +151,35 @@ func TestDownloadRefusesWhatTheReleaseKeyDidNotSign(t *testing.T) {
 
 			require.ErrorContains(t, err, given.want)
 			assert.Empty(t, staged(t))
+			assert.Empty(t, options.Module.DownloadedPath())
+		})
+	}
+}
+
+func TestDownloadRefusesWhenTheReleaseOnOfferIsGone(t *testing.T) {
+	const oldZip = "Gitika-0.9.0-windows-x64.zip"
+	key, public := newKey(t)
+	signed := func(name, program string) map[string]string {
+		archive := zipped(t, program)
+		return map[string]string{name: string(archive), name + ".sig": statement(t, key, name, archive)}
+	}
+	for name, now := range map[string]listing{
+		"withdrawn":                        {installed, nil},
+		"an old archive under the new tag": {newest, signed(oldZip, "old")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api, turn := publishInTurn(t, listing{newest, signed(newestZip, "newest")}, now)
+			options := signedOptions(t, api, public)
+			updates, err := update.New(options)
+			require.NoError(t, err)
+			offered, err := updates.Latest(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, newest, offered)
+			turn()
+
+			err = updates.Download(t.Context())
+
+			require.ErrorContains(t, err, "is gone")
 			assert.Empty(t, options.Module.DownloadedPath())
 		})
 	}
