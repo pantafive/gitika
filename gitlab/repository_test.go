@@ -60,7 +60,7 @@ func newProjectForge(t *testing.T) (*projectForge, *gitlab.Watcher) {
 	}))
 	t.Cleanup(server.Close)
 	account := forge.Account{ID: watchAccount, Forge: forge.GitLab, BaseURL: server.URL + "/api/v4", Login: "jane-doe"}
-	return fake, gitlab.NewWatcher(account, testToken, server.Client())
+	return fake, newWatcher(account, server.Client())
 }
 
 func pageJSON(cursor string, nodes ...string) string {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/pantafive/gitika/forge"
 	"github.com/pantafive/gitika/gitlab"
+	"github.com/pantafive/gitika/signin"
 	"github.com/pantafive/gitika/watch"
 )
 
@@ -26,7 +27,7 @@ func TestAgentReadsRestWhenHalfOfTheRateLimitIsSpent(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	account := forge.Account{ID: testAccount, Forge: forge.GitLab, BaseURL: server.URL + "/api/v4", Login: "jane-doe"}
-	watcher := gitlab.NewWatcher(account, testToken, server.Client())
+	watcher := newWatcher(account, server.Client())
 	topics := []watch.Topic{{Account: testAccount, Repository: "octo-group/rocket", Number: 42, Type: watch.TopicPullRequest}}
 
 	catch, _ := watcher.Poll(t.Context(), topics)
@@ -82,7 +83,7 @@ func pacedWatcher(t *testing.T, status int, headers map[string]string) *gitlab.W
 	}))
 	t.Cleanup(server.Close)
 	account := forge.Account{ID: testAccount, Forge: forge.GitLab, BaseURL: server.URL + "/api/v4", Login: "jane-doe"}
-	return gitlab.NewWatcher(account, testToken, server.Client())
+	return newWatcher(account, server.Client())
 }
 
 func TestAgentReadsRestAfterARefusal(t *testing.T) {
@@ -120,4 +121,53 @@ func TestAServerWithoutARateLimitIsScannedAtTheUsualPace(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Zero(t, read.RetryAt)
+}
+
+func TestCardsAndAgentsShareOneRateLimitOverARenewalOfTheSignIn(t *testing.T) {
+	reset := time.Now().Add(58 * time.Second).Truncate(time.Second)
+	var tokens []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokens = append(tokens, r.Header.Get("Authorization"))
+		w.Header().Set("RateLimit-Limit", "100")
+		w.Header().Set("RateLimit-Remaining", "49")
+		w.Header().Set("RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
+		writeBody(t, w, `{"username":"jane-doe"}`)
+	}))
+	t.Cleanup(server.Close)
+	account := forge.Account{ID: testAccount, Forge: forge.GitLab, BaseURL: server.URL + "/api/v4", Login: "jane-doe"}
+	topics := []watch.Topic{{Account: testAccount, Repository: "octo-group/rocket", Number: 42, Type: watch.TopicPullRequest}}
+	clients := gitlab.NewClients(server.Client())
+	cards := clients.Connect(account, signin.Credential{AccessToken: "first", Source: signin.SourceBrowser})
+	watcher := clients.Watcher(account)
+
+	_, err := cards.Viewer(t.Context())
+	require.NoError(t, err)
+	renewed := clients.Connect(account, signin.Credential{AccessToken: "second", Source: signin.SourceBrowser})
+	for _, agents := range []*gitlab.Watcher{watcher, clients.Watcher(account)} {
+		catch, err := agents.Poll(t.Context(), topics)
+		require.NoError(t, err)
+		assert.WithinDuration(t, reset, catch.RetryAt, 2*time.Second)
+	}
+	_, err = renewed.Viewer(t.Context())
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"Bearer first", "Bearer second"}, tokens, "agents rest once the cards spent half of the limit")
+}
+
+func TestACredentialBeingTriedLeavesTheConnectedAccountsAlone(t *testing.T) {
+	var tokens []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokens = append(tokens, r.Header.Get("PRIVATE-TOKEN"))
+		writeBody(t, w, `{"username":"jane-doe"}`)
+	}))
+	t.Cleanup(server.Close)
+	unnamed := forge.Account{Forge: forge.GitLab, BaseURL: server.URL + "/api/v4"}
+	clients := gitlab.NewClients(server.Client())
+	first := clients.Connect(unnamed, signin.Credential{AccessToken: "first"})
+	clients.Connect(unnamed, signin.Credential{AccessToken: "second"})
+
+	_, err := first.Viewer(t.Context())
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"first"}, tokens)
 }

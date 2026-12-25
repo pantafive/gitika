@@ -95,7 +95,7 @@ func newBusyForge(count int) (*busyForge, *gitlab.Watcher, []watch.Topic) {
 		topics = append(topics, watch.Topic{Account: watchAccount, Repository: "octo-org/rocket", Number: number + 1, Type: watch.TopicPullRequest})
 		fake.commentedAt[strconv.Itoa(number+1)] = time.Now().Add(-time.Hour)
 	}
-	return fake, gitlab.NewWatcher(account, testToken, &http.Client{Transport: fake}), topics
+	return fake, newWatcher(account, &http.Client{Transport: fake}), topics
 }
 
 // push leaves every merge request without a known merge status, as a commit on their target branch does.
