@@ -3,6 +3,7 @@ name: platforms
 on:
   push:
     branches: [feat/windows-linux]
+    paths-ignore: [e2e/**, .github/workflows/e2e.yml]
   workflow_dispatch:
 
 permissions:
