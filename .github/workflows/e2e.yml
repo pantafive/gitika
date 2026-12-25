@@ -22,23 +22,33 @@ env:
 
 jobs:
   build:
+    name: build for ${{ matrix.system }}
+    strategy:
+      matrix:
+        system: [linux, windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A change of the scenarios alone runs on the apps built before.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: apps
+        with:
+          path: bin
+          key: apps-${{ matrix.system }}-${{ hashFiles('**/*.go', 'go.sum', 'frontend/src/**', 'frontend/package-lock.json', 'build/**') }}
       - name: GTK and WebKitGTK, which wails3 needs too
+        if: steps.apps.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        if: steps.apps.outputs.cache-hit != 'true'
         with:
           version: "2026.11.5"
           install_args: go node task go:github.com/wailsapp/wails/v3/cmd/wails3
       - name: Build
-        run: |
-          mise exec -- wails3 task build
-          mise exec -- wails3 task build GOOS=windows
-          ls -l bin; file bin/*
+        if: steps.apps.outputs.cache-hit != 'true'
+        run: mise exec -- wails3 task build GOOS=${{ matrix.system }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: apps
+          name: app-${{ matrix.system }}
           path: bin
 
   linux:
@@ -57,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: apps, path: "bin" }
+        with: { name: app-linux, path: bin }
       - name: Desktop
         run: |
           sudo apt-get update
@@ -83,7 +93,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: apps, path: "C:/Gitika App" }
+        with: { name: app-windows, path: "C:/Gitika App" }
       - name: Agents and Playwright
         shell: bash
         run: |
