@@ -1,6 +1,7 @@
 """A made-up model API for the end-to-end run, Anthropic's and OpenAI's: every turn answers with one short text."""
 
 import json
+import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -26,12 +27,16 @@ class Handler(BaseHTTPRequestHandler):
         if not request.get("stream"):
             message |= {"content": [{"type": "text", "text": text}], "stop_reason": "end_turn"}
             return self.reply("application/json", json.dumps(message).encode())
+        block, delta, reason = {"type": "text", "text": ""}, {"type": "text_delta", "text": text}, "end_turn"
+        if url := watched(request):
+            block = {"type": "tool_use", "id": "toolu_e2e", "name": "mcp__gitika__watch", "input": {}}
+            delta, reason = {"type": "input_json_delta", "partial_json": json.dumps({"urls": [url]})}, "tool_use"
         events = [
             {"type": "message_start", "message": message},
-            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
-            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}},
+            {"type": "content_block_start", "index": 0, "content_block": block},
+            {"type": "content_block_delta", "index": 0, "delta": delta},
             {"type": "content_block_stop", "index": 0},
-            {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 5}},
+            {"type": "message_delta", "delta": {"stop_reason": reason, "stop_sequence": None}, "usage": {"output_tokens": 5}},
             {"type": "message_stop"},
         ]
         self.reply_events(events)
@@ -55,6 +60,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *_):
         pass
+
+
+def watched(request):
+    """The URL the person asked the agent to watch, until the tool has answered."""
+    tools = [tool.get("name") for tool in request.get("tools") or []]
+    asked = re.findall(r"watch (http[^\s\"\\]+)", json.dumps(request["messages"]))
+    is_done = "toolu_e2e" in json.dumps(request["messages"])
+    return asked[0] if asked and not is_done and "mcp__gitika__watch" in tools else None
 
 
 def responses(text):

@@ -1,0 +1,102 @@
+name: e2e
+
+on:
+  push:
+    branches: [feat/windows-linux]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Agents talk to a made-up model on the runner.
+  ANTHROPIC_BASE_URL: http://127.0.0.1:18080
+  ANTHROPIC_API_KEY: sk-ant-e2e
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+  # Without it the watch tool hides behind a tool search the made-up model does not run.
+  ENABLE_TOOL_SEARCH: "false"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: "2026.11.5"
+          install_args: go node task go:github.com/wailsapp/wails/v3/cmd/wails3
+      - name: GTK and WebKitGTK
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+      - name: Build
+        run: |
+          mise exec -- wails3 task build
+          mise exec -- wails3 task build GOOS=windows
+          ls -l bin; file bin/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apps
+          path: bin
+
+  linux:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: xfce, desktop: XFCE, packages: xfce4-panel xfwm4 xfdesktop4 xfce4-notifyd xfconf gnome-keyring }
+          - { name: kde, desktop: KDE, packages: plasma-desktop kwin-x11 gnome-keyring }
+          - { name: gnome, desktop: GNOME, packages: gnome-shell gnome-keyring }
+          - { name: gnome-appindicator, desktop: GNOME, indicator: "1", packages: gnome-shell gnome-shell-extension-appindicator gnome-keyring }
+          - { name: no-tray-no-keyring, desktop: none, packages: openbox }
+    name: linux, ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: apps, path: "bin" }
+      - name: Desktop
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${{ matrix.packages }} \
+            libgtk-4-1 libwebkitgtk-6.0-4 xvfb xdotool imagemagick dbus-x11 at-spi2-core python3-gi gir1.2-atspi-2.0 \
+            adwaita-icon-theme fonts-dejavu libsecret-tools
+          npm install -g @anthropic-ai/claude-code @openai/codex
+      - name: Run
+        env:
+          INDICATOR: ${{ matrix.indicator }}
+        run: |
+          mkdir "$RUNNER_TEMP/Gitika App" && install -m 755 bin/gitika "$RUNNER_TEMP/Gitika App/gitika"
+          PATH=/usr/bin:$PATH timeout 400 dbus-run-session -- e2e/linux.sh ${{ matrix.desktop }} "$RUNNER_TEMP/Gitika App/gitika" pictures
+      - if: always()
+        run: tail -n 40 pictures/*.log
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "${{ matrix.name }}", path: pictures }
+
+  windows:
+    needs: build
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: apps, path: "C:/Gitika App" }
+      - name: Agents and Playwright
+        shell: bash
+        run: |
+          npm install -g @anthropic-ai/claude-code @openai/codex
+          npm install --prefix e2e --no-save playwright-core@1.66.1
+          ls "$(npm root -g)/@anthropic-ai/claude-code/bin"
+      - name: Run
+        shell: bash
+        timeout-minutes: 8
+        run: e2e/windows.sh "/c/Gitika App/gitika.exe" pictures
+      - if: always()
+        shell: bash
+        run: tail -n 40 pictures/*.log
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: windows, path: pictures }
