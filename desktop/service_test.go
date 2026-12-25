@@ -1081,6 +1081,29 @@ func TestService_SlowAccountDoesNotHoldBackOthers(t *testing.T) {
 	assert.True(t, state.Accounts[0].IsSyncing)
 }
 
+func TestService_ARefreshDuringASlowFetchPollsThatAccountAloneAgain(t *testing.T) {
+	slow, fast := newProvider(), newProvider()
+	slow.gate = make(chan struct{})
+	h := newHarness(t, setup{
+		settings: withAccounts(janeOnGitHub, janeOnGitLab),
+		tokens:   map[forge.AccountID]string{janeOnGitHub.ID: "ghp-example", janeOnGitLab.ID: "glpat-example"},
+		providers: map[forge.AccountID]*fakeProvider{
+			janeOnGitHub.ID: slow,
+			janeOnGitLab.ID: fast,
+		},
+	})
+	h.start(t)
+	<-slow.waiting
+	h.awaitState(t, func(state desktop.State) bool { return !state.Accounts[1].IsSyncing })
+	h.service.Refresh()
+	h.awaitState(t, func(state desktop.State) bool { return fast.fetchCount() == 2 && !state.Accounts[1].IsSyncing })
+
+	close(slow.gate)
+	h.awaitState(t, func(state desktop.State) bool { return slow.fetchCount() == 2 && isSettled(state) })
+
+	assert.Equal(t, 2, fast.fetchCount())
+}
+
 func TestService_FetchPastDeadlineRecordsError(t *testing.T) {
 	stuck := newProvider()
 	stuck.gate = make(chan struct{})
