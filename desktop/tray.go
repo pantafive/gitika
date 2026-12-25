@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"runtime"
-	"strconv"
 	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -29,8 +28,8 @@ type Tray struct {
 	// Wails calls event listeners on goroutines of their own, so renders can overlap.
 	mu sync.Mutex
 	// The menu's labels and the language they were written in; render rewrites them when the language changes.
-	language              i18n.Language
-	refresh, update, quit *application.MenuItem
+	language                    i18n.Language
+	open, refresh, update, quit *application.MenuItem
 }
 
 func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
@@ -68,15 +67,17 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 		event.Cancel()
 	})
 
+	systemTray := app.SystemTray.New()
 	menu := app.NewMenu()
+	open := menu.Add("").OnClick(func(*application.Context) { systemTray.ShowWindow() })
+	// Some Linux panels show the menu on every click; a click on the menu bar of macOS always opens the popover.
+	open.SetHidden(runtime.GOOS == "darwin")
 	refresh := menu.Add("").OnClick(func(*application.Context) { service.Refresh() })
 	update := menu.Add("").OnClick(func(*application.Context) { service.InstallUpdate() })
 	menu.AddSeparator()
 	quit := menu.Add("").OnClick(func(*application.Context) { app.Quit() })
 
-	systemTray := app.SystemTray.New()
 	setTrayIcon(app, systemTray, icons)
-	systemTray.SetTooltip("Gitika")
 	systemTray.SetMenu(menu)
 	systemTray.AttachWindow(popover).WindowOffset(popoverOffset)
 
@@ -87,7 +88,7 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 		go systemTray.ShowWindow()
 	})
 
-	tray := &Tray{systemTray: systemTray, popover: popover, service: service, refresh: refresh, update: update, quit: quit}
+	tray := &Tray{systemTray: systemTray, popover: popover, service: service, open: open, refresh: refresh, update: update, quit: quit}
 	tray.render()
 	app.Event.On(EventInboxChanged, func(*application.CustomEvent) { tray.render() })
 	return tray
@@ -103,7 +104,7 @@ func (t *Tray) render() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	state := t.service.State()
-	t.systemTray.SetLabel(trayLabel(state.NeedsYou))
+	setTrayCount(t.systemTray, state.Language, state.NeedsYou)
 	update := "tray.update"
 	if state.Update.IsInstalling {
 		update = "tray.update.active"
@@ -115,14 +116,8 @@ func (t *Tray) render() {
 	t.update.SetHidden(state.Update.Version == "")
 	if state.Language != t.language {
 		t.language = state.Language
+		t.open.SetLabel(t.language.T("tray.open"))
 		t.refresh.SetLabel(t.language.T("tray.refresh"))
 		t.quit.SetLabel(t.language.T("tray.quit"))
 	}
-}
-
-func trayLabel(needsYou int) string {
-	if needsYou == 0 {
-		return ""
-	}
-	return strconv.Itoa(needsYou)
 }

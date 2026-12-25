@@ -8,6 +8,9 @@ func englishPlural(n int) string {
 }
 
 var english = map[string]string{
+	"tray.open":          "Open",
+	"tray.count.one":     "Gitika: %d needs you",
+	"tray.count.other":   "Gitika: %d need you",
 	"tray.refresh":       "Refresh",
 	"tray.update":        "Update to %s",
 	"tray.update.active": "Updating to %s…",
