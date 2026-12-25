@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/pantafive/gitika/process"
 	"github.com/pantafive/gitika/redact"
 )
 
@@ -169,7 +170,7 @@ func parseRegistration(output string) Registration {
 func ExecRunner(directory string, extraPath ...string) CommandRunner {
 	return func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		path := strings.Join(append([]string{filepath.Dir(name)}, append(extraPath, os.Getenv("PATH"))...), string(os.PathListSeparator))
-		cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // name is the located claude binary or the login shell, args are fixed by this package
+		cmd := process.Command(ctx, name, args...)
 		cmd.Dir = directory
 		cmd.Env = append(os.Environ(), "PATH="+path)
 		output, err := cmd.CombinedOutput()

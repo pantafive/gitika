@@ -2,7 +2,6 @@ package agentwire_test
 
 import (
 	"context"
-	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pantafive/gitika/agentwire"
+	"github.com/pantafive/gitika/testfile"
 )
 
 // macOS caps a unix socket path at 104 bytes, which t.TempDir often exceeds.
@@ -32,7 +32,7 @@ func TestSocketListenerIsOwnerOnlyAndRemovesItsFileOnClose(t *testing.T) {
 
 	require.NoError(t, listener.Close())
 
-	assert.Equal(t, fs.FileMode(0o600), info.Mode().Perm())
+	assert.Equal(t, testfile.Mode(0o600), info.Mode().Perm())
 	assert.NoFileExists(t, path)
 }
 
@@ -67,7 +67,7 @@ func TestListenSocketDoesNotReplaceLiveOwner(t *testing.T) {
 	after, err := os.Lstat(path)
 	require.NoError(t, err)
 	assert.True(t, os.SameFile(before, after))
-	assert.Equal(t, os.FileMode(0o600), after.Mode().Perm())
+	assert.Equal(t, testfile.Mode(0o600), after.Mode().Perm())
 	// A successful probe reached the existing listener, not a replacement.
 	probe, err := owner.Accept()
 	require.NoError(t, err)
@@ -159,7 +159,7 @@ func TestListenSocketRecoversStaleSocketAndRestrictsDirectory(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, listener.Close()) })
 	info, err := os.Stat(filepath.Dir(path))
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+	assert.Equal(t, testfile.Mode(0o700), info.Mode().Perm())
 }
 
 func TestListenSocketSerializesStaleAcquisition(t *testing.T) {

@@ -40,36 +40,45 @@ var gitikaHookEvents = []hookEvent{
 
 var hookEventNames = []string{"UserPromptSubmit", "PreToolUse", "Stop"}
 
-func (e hookEvent) required(command string) gitikaHook {
+func (e hookEvent) required(commands hookCommands) gitikaHook {
+	hook := commands(e.kind)
+	hook.Timeout = promptTimeoutSeconds
 	switch e.kind {
 	case stopHook:
-		return gitikaHook{
-			Type: "command", Command: command, Async: true, AsyncRewake: true,
-			RewakeSummary: rewakeSummary, RewakeMessage: rewakeMessage, Timeout: stopTimeoutSeconds,
-		}
+		hook.Async, hook.AsyncRewake, hook.Timeout = true, true, stopTimeoutSeconds
+		hook.RewakeSummary, hook.RewakeMessage = rewakeSummary, rewakeMessage
 	case toolHook:
-		return gitikaHook{Type: "command", Command: command, Async: true, Timeout: promptTimeoutSeconds}
+		hook.Async = true
 	}
-	return gitikaHook{Type: "command", Command: command, Timeout: promptTimeoutSeconds}
+	return hook
 }
 
 type (
 	gitikaHook              = agenthooks.Hook
-	hookCommands            = agenthooks.Commands
 	gitikaHookInstallation  = agenthooks.Installation
 	gitikaHookInstallations = agenthooks.Installations
 )
 
+// hookCommands is what runs each Gitika hook kind for one executable.
+type hookCommands func(kind string) gitikaHook
+
 var settingsDocument = agenthooks.Document{Invalid: errClaudeSettingsInvalid}
 
+// On Windows the program runs without a shell: PowerShell, which Claude Code falls back to without Git Bash, neither
+// waits for a program that has a window nor hands on the exit status that wakes the session.
 func commandsFor(goos, executable string) hookCommands {
-	return agenthooks.CommandsFor(goos, executable)
+	return func(kind string) gitikaHook {
+		if goos == "windows" {
+			return gitikaHook{Type: "command", Command: executable, Args: []string{agenthooks.Subcommand, kind}}
+		}
+		return gitikaHook{Type: "command", Command: agenthooks.Command(goos, executable, kind)}
+	}
 }
 
 func ownedHooks(commands hookCommands) []agenthooks.Owned {
 	owned := make([]agenthooks.Owned, 0, len(gitikaHookEvents))
 	for _, event := range gitikaHookEvents {
-		owned = append(owned, agenthooks.Owned{Event: event.name, Hook: event.required(commands(event.kind))})
+		owned = append(owned, agenthooks.Owned{Event: event.name, Hook: event.required(commands)})
 	}
 	return owned
 }

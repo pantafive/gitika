@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/pantafive/gitika/agentdelivery"
+	"github.com/pantafive/gitika/process"
 )
 
 const (
@@ -133,7 +133,7 @@ func ExecRunner(paths ...string) CommandRunner {
 			if info, err := os.Stat(path); err != nil || info.IsDir() {
 				continue
 			}
-			cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // path is an install location of orca; no shell
+			cmd := process.Command(ctx, path, args...)
 			cmd.Dir = home
 			cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
 			return cmd.Output()

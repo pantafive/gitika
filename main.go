@@ -30,6 +30,7 @@ import (
 	"github.com/pantafive/gitika/github"
 	"github.com/pantafive/gitika/gitlab"
 	"github.com/pantafive/gitika/orca"
+	"github.com/pantafive/gitika/process"
 	"github.com/pantafive/gitika/settings"
 	"github.com/pantafive/gitika/signin"
 	"github.com/pantafive/gitika/update"
@@ -232,7 +233,8 @@ func main() {
 }
 
 func updates(app *application.App, version, executable string, logger *slog.Logger) desktop.Updater {
-	if version == "" {
+	// A release carries only the app for macOS.
+	if version == "" || runtime.GOOS != "darwin" {
 		return nil
 	}
 	updater, err := update.New(update.Options{
@@ -302,7 +304,7 @@ func runHook(kind string, started time.Time, stateDirectory string, logger *slog
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// Claude Code names the process that runs its hooks and the MCP server, which outlives a /clear.
-	process, _ := strconv.Atoi(os.Getenv("CLAUDE_PID"))
+	claude, _ := strconv.Atoi(os.Getenv("CLAUDE_PID"))
 	sessions := settings.NewAgentSessionFile(filepath.Join(stateDirectory, agentSessionsFileName))
 	code, err := agentmcp.RunHook(ctx, agentmcp.HookOptions{
 		Kind:      kind,
@@ -311,18 +313,12 @@ func runHook(kind string, started time.Time, stateDirectory string, logger *slog
 		Stdout:    os.Stdout,
 		Stderr:    os.Stderr,
 		Directory: filepath.Join(stateDirectory, sessionsDirectoryName),
-		Process:   process,
+		Process:   claude,
 		Remembered: func(session string) bool {
 			remembered, err := sessions.Load()
 			return err == nil && slices.ContainsFunc(remembered, func(r agentdelivery.RememberedSession) bool { return r.Session == session })
 		},
-		Alive: func() bool {
-			if process <= 0 {
-				return true
-			}
-			found, err := os.FindProcess(process)
-			return err == nil && found.Signal(syscall.Signal(0)) == nil
-		},
+		Alive: func() bool { return claude <= 0 || process.IsRunning(claude) },
 	})
 	if err != nil {
 		logger.Error("hook failed", "error", err)
