@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/pantafive/gitika/conversation"
 	"github.com/pantafive/gitika/inbox"
 	"github.com/pantafive/gitika/rules"
+	"github.com/pantafive/gitika/settings"
 	"github.com/pantafive/gitika/signin"
 )
 
@@ -168,8 +170,12 @@ func (s AccountStatus) needsSignIn() bool {
 }
 
 // lasting is the failure to show for a part of the account last refreshed at syncedAt, zero for not since
-// connectedAt: a refused sign-in at once, any other after refreshGrace.
+// connectedAt: a refused sign-in at once, any other after refreshGrace. A keychain the person keeps locked is no
+// failure: IsKeychainLocked tells it.
 func (a *connectedAccount) lasting(problem error, syncedAt, now time.Time) *Failure {
+	if errors.Is(problem, settings.ErrKeychainLocked) {
+		return nil
+	}
 	failure := FailureOf(problem)
 	if !failure.needsSignIn() && !a.outlastsGrace(syncedAt, now) {
 		return nil
@@ -215,6 +221,7 @@ func (a *connectedAccount) status(now time.Time) AccountStatus {
 		WorkSyncedAt:          a.workSyncedAt,
 		ConversationsSyncedAt: a.conversationsSyncedAt,
 		HistoryError:          a.lastingHistory(now),
+		IsKeychainLocked:      errors.Is(a.problem, settings.ErrKeychainLocked),
 	}
 }
 
@@ -241,6 +248,8 @@ type AccountStatus struct {
 	WorkSyncedAt          time.Time `json:"workSyncedAt,omitzero"`
 	// HistoryError is the failure to read older events that outlasted refreshGrace.
 	HistoryError *Failure `json:"historyError,omitempty"`
+	// IsKeychainLocked tells an account that is not read until the person refreshes and unlocks the keychain.
+	IsKeychainLocked bool `json:"isKeychainLocked,omitempty"`
 	// Set for browser-signed github.com accounts: organisations that restrict OAuth apps hide their
 	// notifications from the token without any error, and access is granted on this page.
 	OrganizationAccessURL string `json:"organizationAccessURL,omitempty"`

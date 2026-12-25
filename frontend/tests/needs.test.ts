@@ -134,6 +134,7 @@ test("an account stays unread until its work and its conversations have been rea
   assert.equal(isUnread(workOnly), true);
   assert.equal(isUnread({ ...workOnly, capabilities: { hasConversations: false } }), false);
   assert.equal(isUnread({ ...workOnly, conversationsError: "request timed out" }), false);
+  assert.equal(isUnread({ ...unreachable, isKeychainLocked: true }), false);
 });
 
 test("one line tells the oldest last update of the accounts that cannot refresh", () => {

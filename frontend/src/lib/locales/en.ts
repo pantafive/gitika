@@ -111,6 +111,8 @@ export const en = {
   "work.noAccounts": "Add an account to see what needs your attention.",
   "work.addAccount": "Add account",
   "work.refreshError": "Could not update {account}",
+  "work.locked": "Unlock your password store to update this list",
+  "work.unlock": "Unlock",
   "work.stale": "This list is out of date, last updated {time}",
   "work.stale.never": "This list has not updated since Gitika opened",
   "work.stale.partly": "This list is incomplete",

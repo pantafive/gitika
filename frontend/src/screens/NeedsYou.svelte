@@ -10,6 +10,7 @@
     Clock,
     ExternalLink,
     GitPullRequest,
+    Lock,
     MessagesSquare,
     Rocket,
   } from "@lucide/svelte";
@@ -75,7 +76,10 @@
             ),
     })),
   );
-  let hasProblems = $derived(signIns.length + agentProblems.length > 0 || stale !== undefined);
+  let isLocked = $derived(store.state.accounts.some((status) => status.isKeychainLocked));
+  let hasProblems = $derived(
+    signIns.length + agentProblems.length > 0 || isLocked || stale !== undefined,
+  );
   let isLoading = $derived(!store.isLoaded || store.state.accounts.some(isUnread));
 
   // With one account its address would only repeat itself, so groups go without a heading.
@@ -337,8 +341,18 @@
     </div>
   {/each}
 
+  {#if isLocked}
+    <div class="problem calm" role="status">
+      <Lock size={16} />
+      <p>{t("work.locked")}</p>
+      <button type="button" class="button" onclick={() => void attempt(store.refresh())}>
+        {t("work.unlock")}
+      </button>
+    </div>
+  {/if}
+
   {#if stale !== undefined}
-    <div class="problem stale" role="status">
+    <div class="problem calm" role="status">
       <Clock size={16} />
       <p>
         {stale > 0
@@ -435,7 +449,7 @@
     color: var(--tone, var(--red));
   }
 
-  .stale {
+  .calm {
     --tone: var(--label-secondary);
   }
 
