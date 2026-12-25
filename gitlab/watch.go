@@ -47,12 +47,17 @@ var (
 	_ watch.Renewable        = (*Watcher)(nil)
 )
 
-// Watcher reads the head of every topic on each poll and the activity of a topic whose head changed.
+// Watcher reads the head of every topic on each poll and the activity of a topic whose head changed. A poll stops when
+// the work for agents has to rest, and the next one goes on from there.
 type Watcher struct {
 	client *Client
 
 	mu        sync.Mutex
 	snapshots map[watch.Topic]topicSnapshot
+	// next is the topic the last poll that stopped goes on from.
+	next watch.Topic
+	// putOff are the topics no poll has read yet, by the moment the first one stopped before them.
+	putOff map[watch.Topic]time.Time
 }
 
 // NewWatcher sends the token as a bearer token, which GitLab takes for a personal access token too.
@@ -60,6 +65,7 @@ func NewWatcher(account forge.Account, token string, httpClient *http.Client) *W
 	return &Watcher{
 		client:    New(account, signin.Credential{AccessToken: token, Source: signin.SourceBrowser}, httpClient),
 		snapshots: map[watch.Topic]topicSnapshot{},
+		putOff:    map[watch.Topic]time.Time{},
 	}
 }
 
@@ -284,20 +290,28 @@ func readTopics[T any](ctx context.Context, client *Client, topics []watch.Topic
 	return found, nil
 }
 
-// Poll takes the first sight of a topic as its past.
+// Poll takes the first sight of a topic as its past, and of a topic it had put off only what happened before that.
 func (w *Watcher) Poll(ctx context.Context, topics []watch.Topic) (watch.Catch, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	maps.DeleteFunc(w.snapshots, func(topic watch.Topic, _ topicSnapshot) bool { return !slices.Contains(topics, topic) })
-	return w.read(ctx, topics, func(topic watch.Topic, head topicHead) ([]watch.Event, error) {
+	maps.DeleteFunc(w.putOff, func(topic watch.Topic, _ time.Time) bool { return !slices.Contains(topics, topic) })
+	askedAt := time.Now()
+	start := max(0, slices.Index(topics, w.next))
+	catch, rest, err := w.read(ctx, slices.Concat(topics[start:], topics[:start]), func(topic watch.Topic, head topicHead) ([]watch.Event, error) {
 		previous, known := w.snapshots[topic]
 		isUnchanged := known && reflect.DeepEqual(previous.head, head)
 		if isUnchanged && previous.isSettled {
 			return nil, nil
 		}
+		putOffAt, isPutOff := w.putOff[topic]
+		putOffAt = w.client.serverTime(putOffAt)
 		if !known {
 			// What is older than the head stays old even where the notes read do not reach back to it.
 			previous = topicSnapshot{head: head, since: head.UpdatedAt.Add(-headLag)}
+			if isPutOff && putOffAt.Before(previous.since) {
+				previous.since = putOffAt
+			}
 		}
 		events, next, err := w.changes(ctx, topic, head, previous)
 		if err != nil {
@@ -305,11 +319,27 @@ func (w *Watcher) Poll(ctx context.Context, topics []watch.Topic) (watch.Catch, 
 		}
 		next.isSettled = isUnchanged || !known
 		w.snapshots[topic] = next
+		delete(w.putOff, topic)
 		if !known {
-			return nil, nil
+			events = slices.DeleteFunc(events, func(event watch.Event) bool { return !isPutOff || !event.At.After(putOffAt) })
 		}
 		return events, nil
 	})
+	w.leave(rest, askedAt)
+	return catch, err
+}
+
+// leave keeps for the next poll what one that began at a moment did not come to.
+func (w *Watcher) leave(rest []watch.Topic, askedAt time.Time) {
+	if len(rest) > 0 {
+		w.next = rest[0]
+	}
+	for _, topic := range rest {
+		_, known := w.snapshots[topic]
+		if _, isPutOff := w.putOff[topic]; !known && !isPutOff {
+			w.putOff[topic] = askedAt
+		}
+	}
 }
 
 // Since reports what happened on the topics after since, a moment of this computer's clock. A merge conflict carries no
@@ -317,22 +347,27 @@ func (w *Watcher) Poll(ctx context.Context, topics []watch.Topic) (watch.Catch, 
 func (w *Watcher) Since(ctx context.Context, topics []watch.Topic, since time.Time) (watch.Catch, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.read(ctx, topics, func(topic watch.Topic, head topicHead) ([]watch.Event, error) {
+	catch, _, err := w.read(ctx, topics, func(topic watch.Topic, head topicHead) ([]watch.Event, error) {
 		events, next, err := w.changes(ctx, topic, head, topicSnapshot{head: head, since: w.client.serverTime(since)})
-		if _, known := w.snapshots[topic]; err == nil && !known {
+		_, known := w.snapshots[topic]
+		// The poll still owes the news of a topic it put off to the other sessions.
+		if _, isPutOff := w.putOff[topic]; err == nil && !known && !isPutOff {
 			w.snapshots[topic] = next
 		}
 		return events, err
 	})
+	return catch, err
 }
 
-// read reports a topic GitLab does not show in the error while the others still yield events.
+// read reports a topic GitLab does not show in the error while the others still yield events. It returns the topics it
+// left for later because the work for agents has to rest.
 func (w *Watcher) read(
 	ctx context.Context, topics []watch.Topic, changes func(watch.Topic, topicHead) ([]watch.Event, error),
-) (watch.Catch, error) {
-	var catch watch.Catch
+) (catch watch.Catch, rest []watch.Topic, err error) {
 	var problems []error
-	for batch := range slices.Chunk(topics, topicBatchSize) {
+	for rest = topics; len(rest) > 0 && w.client.pace.rest().IsZero(); {
+		batch := rest[:min(topicBatchSize, len(rest))]
+		rest = rest[len(batch):]
 		heads, err := readTopics[topicHead](ctx, w.client, batch, issueHeadFields, mergeRequestHeadFields)
 		if err != nil {
 			problems = append(problems, fmt.Errorf("reading watched gitlab topics: %w", err))
@@ -361,7 +396,7 @@ func (w *Watcher) read(
 		}
 	}
 	catch.RetryAt = w.client.pace.rest()
-	return catch, errors.Join(problems...)
+	return catch, rest, errors.Join(problems...)
 }
 
 // changes returns the events the previous snapshot has not seen, oldest first, and the snapshot that has.
