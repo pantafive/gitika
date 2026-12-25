@@ -21,9 +21,10 @@ func filterToolRegistration() toolRegistration {
 	return toolRegistration{
 		toolDefinition: toolDefinition{
 			Name: toolSetFilter,
-			Description: "Pause or resume only this session with paused:true or paused:false, preserving watches and delivery selectors. The app remembers the pause across reconnects; paused must be used without filter or url. Otherwise replace this session's default delivery filter, or the override for one watched URL. " +
+			Description: "Pause or resume only this session with paused:true or paused:false, preserving watches and delivery selectors. The app remembers the pause across reconnects and restarts; paused must be used without filter or url. Otherwise replace this session's default delivery filter, or the override for one watched URL. " +
 				"Automatically tune your own filters when repeated irrelevant events waste context, without asking permission. " +
-				"Keep signals needed by the user's task. No inbox rules or other sessions change. " +
+				"Keep signals needed by the user's task, such as useful failures, reviews and completions, also from bots and the signed-in account. No inbox rules or other sessions change. " +
+				"Prefer a watched URL for topic-specific changes and copy inherited selectors before overriding them. Supply reason and broader_relevance. Actors caused the event; authors created the PR or issue. " +
 				"An override replaces the session default; {} allows everything through this session filter, but never bypasses shared rules; null removes an override or clears the default. " +
 				"Selectors are ANDed; empty lists impose no restriction; exclusions win. Applies to future events only, with no replay.",
 			InputSchema: toolInputSchema{
