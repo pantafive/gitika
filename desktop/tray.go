@@ -66,12 +66,12 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 			// Wails positions attached windows at popup-menu level, above the screenshot selection overlay.
 			popover.SetAlwaysOnTop(true)
 		}
-		if runtime.GOOS == "linux" {
-			// X11 window managers place a window when it appears and forget where Wails put it before.
-			_ = systemTray.PositionWindow(popover, popoverOffset)
-		}
 		go service.recheckNotificationAccess()
 		go service.recheckLaunchAtLogin()
+	})
+	// X11 window managers place a window as it appears and forget where Wails put it before.
+	popover.OnWindowEvent(events.Linux.WindowFocusIn, func(*application.WindowEvent) {
+		_ = systemTray.PositionWindow(popover, popoverOffset)
 	})
 	// Closing would destroy the webview; the popover lives as long as the app.
 	popover.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
