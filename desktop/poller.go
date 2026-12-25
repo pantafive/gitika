@@ -46,11 +46,18 @@ func (s *Service) run(ctx context.Context) {
 const accountPollInterval = time.Minute
 
 func (s *Service) pollAll() {
+	s.poll(func(*connectedAccount) bool { return true })
+}
+
+func (s *Service) poll(isWanted func(*connectedAccount) bool) {
 	var jobs []fetchJob
 	s.mu.Lock()
 	// An account whose token could not be read is polled too, so a keychain still locked at login, or a refresh
 	// that failed, is tried again.
 	for _, target := range s.accounts {
+		if !isWanted(target) {
+			continue
+		}
 		if target.isSyncing() {
 			target.isPollDue = true
 			continue
@@ -78,7 +85,8 @@ func (s *Service) fetch(job fetchJob) {
 		var isPollDue bool
 		s.update(func() { isPollDue = job.target.settle() })
 		if isPollDue {
-			s.Refresh()
+			// This account alone: two that poll at the same time would otherwise ask for each other without end.
+			s.poll(func(account *connectedAccount) bool { return account == job.target })
 		}
 	}()
 	defer job.cancel()
