@@ -355,7 +355,7 @@ func (s *Connection) resumeLocked() {
 }
 
 // What a session missed is read until every topic has been read: again after catchUpRetryFirst, and after a wait that
-// doubles catchUpDoublings times.
+// doubles catchUpDoublings times while no attempt reads a topic.
 const (
 	catchUpRetryFirst = time.Minute
 	catchUpDoublings  = 4
@@ -468,6 +468,9 @@ func (h *Hub) FinishCatchUp(gap Missed, events []watch.Event, read []watch.Topic
 	}
 	if !owner.hasUnread(gap.Account) {
 		owner.catchUps[gap.Account].retry()
+	} else if len(read) > 0 {
+		progress := owner.catchUps[gap.Account]
+		progress.attempts, progress.after = 1, gap.begunAt.Add(catchUpRetryFirst)
 	}
 }
 
