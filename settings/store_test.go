@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pantafive/gitika/settings"
+	"github.com/pantafive/gitika/testfile"
 )
 
 func TestStore_LoadReturnsDefaultsWhenFileIsMissing(t *testing.T) {
@@ -61,7 +62,7 @@ func TestStore_SaveWritesOwnerOnlyFile(t *testing.T) {
 
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	assert.Equal(t, testfile.Mode(0o600), info.Mode().Perm())
 }
 
 func TestStore_LoadFailsOnCorruptFile(t *testing.T) {

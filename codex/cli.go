@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pantafive/gitika/process"
 	"github.com/pantafive/gitika/redact"
 )
 
@@ -196,7 +197,7 @@ func commandEnvironment(name string, extraPath []string) []string {
 
 func ExecRunner(directory string, extraPath ...string) CommandRunner {
 	return func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // name is the located codex binary or the login shell; event text is one argv value, never shell code
+		cmd := process.Command(ctx, name, args...)
 		cmd.Dir = directory
 		cmd.Env = commandEnvironment(name, extraPath)
 		output, err := cmd.CombinedOutput()
@@ -209,7 +210,7 @@ func ExecRunner(directory string, extraPath ...string) CommandRunner {
 
 func ExecTalker(directory string, extraPath ...string) Talker {
 	return func(ctx context.Context, name string, args []string, talk func(io.Writer, *bufio.Reader) error) error {
-		cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // name is the located codex binary, args are fixed by this package
+		cmd := process.Command(ctx, name, args...)
 		cmd.Dir = directory
 		cmd.Env = commandEnvironment(name, extraPath)
 		var stderr strings.Builder

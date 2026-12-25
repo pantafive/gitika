@@ -46,8 +46,9 @@ func (*CLI) ChatOf(ctx context.Context, agent int) string {
 	// The count ends a circle, which a list read while processes come and go may hold.
 	for range processes {
 		candidate := processes[ancestor]
-		// Orca starts the agents of its chats, and only them, through orca-provider-exec; ps names 16 characters of it.
-		if candidate.name == "orca-provider-ex" && (ancestor == own.parent || slices.ContainsFunc(candidate.command, isOwnSession)) {
+		// Orca starts the agents of its chats, and only them, through orca-provider-exec; ps names 16 characters of it on
+		// macOS and 15 on Linux.
+		if strings.HasPrefix(candidate.name, "orca-provider-e") && (ancestor == own.parent || slices.ContainsFunc(candidate.command, isOwnSession)) {
 			return chat
 		}
 		ancestor = candidate.parent

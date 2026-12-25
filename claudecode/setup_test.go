@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pantafive/gitika/claudecode"
+	"github.com/pantafive/gitika/testfile"
 )
 
 const (
@@ -28,12 +29,16 @@ const (
 	stopFields   = `"async": true, "asyncRewake": true, "rewakeSummary": "Gitika", "rewakeMessage": "Gitika events, delivered between turns (not a hook error):", "timeout": 2147483`
 )
 
-// gitikaHooks is the hook object of the three Gitika hooks for a command prefix, after other entries of the prompt
+// gitikaHooks is the hook object of the three Gitika hooks of this build, after other entries of the prompt
 // and Stop events.
-func gitikaHooks(command, otherPrompt, otherStop string) string {
-	return `{"UserPromptSubmit": [` + otherPrompt + `{"hooks": [{"type": "command", "command": "` + command + ` hook prompt", ` + promptFields + `}]}],
-		"PreToolUse": [{"hooks": [{"type": "command", "command": "` + command + ` hook tool", ` + toolFields + `}]}],
-		"Stop": [` + otherStop + `{"hooks": [{"type": "command", "command": "` + command + ` hook stop", ` + stopFields + `}]}]}`
+func gitikaHooks(otherPrompt, otherStop string) string {
+	return hooksRunning(func(kind string) string { return `"command": "` + thisHook + ` hook ` + kind + `"` }, otherPrompt, otherStop)
+}
+
+func hooksRunning(run func(kind string) string, otherPrompt, otherStop string) string {
+	return `{"UserPromptSubmit": [` + otherPrompt + `{"hooks": [{"type": "command", ` + run("prompt") + `, ` + promptFields + `}]}],
+		"PreToolUse": [{"hooks": [{"type": "command", ` + run("tool") + `, ` + toolFields + `}]}],
+		"Stop": [` + otherStop + `{"hooks": [{"type": "command", ` + run("stop") + `, ` + stopFields + `}]}]}`
 }
 
 type fakeClaudeCode struct {
@@ -162,7 +167,7 @@ func TestSetup_ConnectRepairsMatchingCommandWithWrongContract(t *testing.T) {
 			assert.Equal(t, claudecode.Status{IsInstalled: true}, f.setup.Status(context.Background()))
 			require.NoError(t, f.setup.Connect(context.Background()))
 
-			assert.JSONEq(t, `{"hooks": `+gitikaHooks(thisHook, "", "")+`}`, f.settings(t))
+			assert.JSONEq(t, `{"hooks": `+gitikaHooks("", "")+`}`, f.settings(t))
 			assert.Empty(t, claude.made())
 			assert.Equal(t, claudecode.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, f.setup.Status(context.Background()))
 		})
@@ -177,7 +182,7 @@ func TestSetup_ConnectAddsAMissingPromptHook(t *testing.T) {
 	assert.Equal(t, claudecode.Status{IsInstalled: true}, f.setup.Status(context.Background()))
 	require.NoError(t, f.setup.Connect(context.Background()))
 
-	assert.JSONEq(t, `{"hooks": `+gitikaHooks(thisHook, "", "")+`}`, f.settings(t))
+	assert.JSONEq(t, `{"hooks": `+gitikaHooks("", "")+`}`, f.settings(t))
 	assert.Equal(t, claudecode.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, f.setup.Status(context.Background()))
 }
 
@@ -192,7 +197,7 @@ func TestSetup_ConnectReplacesDuplicateGitikaHooks(t *testing.T) {
 	assert.Equal(t, claudecode.Status{IsInstalled: true}, f.setup.Status(context.Background()))
 	require.NoError(t, f.setup.Connect(context.Background()))
 
-	assert.JSONEq(t, `{"hooks": `+gitikaHooks(thisHook, "", "")+`}`, f.settings(t))
+	assert.JSONEq(t, `{"hooks": `+gitikaHooks("", "")+`}`, f.settings(t))
 	assert.Empty(t, claude.made())
 	assert.Equal(t, claudecode.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, f.setup.Status(context.Background()))
 }
@@ -239,7 +244,7 @@ func TestSetup_ConnectKeepsSettingsSavedWhileClaudeRegistersTheServer(t *testing
 
 	require.NoError(t, f.setup.Connect(context.Background()))
 
-	assert.JSONEq(t, `{"permissions": {"deny": ["Bash(rm:*)"]}, "hooks": `+gitikaHooks(thisHook, "", "")+`}`, f.settings(t))
+	assert.JSONEq(t, `{"permissions": {"deny": ["Bash(rm:*)"]}, "hooks": `+gitikaHooks("", "")+`}`, f.settings(t))
 }
 
 func TestSetup_ConnectMergesTheHooksIntoExistingSettings(t *testing.T) {
@@ -251,16 +256,16 @@ func TestSetup_ConnectMergesTheHooksIntoExistingSettings(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{
 		"model": "opus",
-		"hooks": `+gitikaHooks(thisHook, `{"hooks": [{"type": "command", "command": "say prompt"}]},`, `{"hooks": [{"type": "command", "command": "say done"}]},`)+`
+		"hooks": `+gitikaHooks(`{"hooks": [{"type": "command", "command": "say prompt"}]},`, `{"hooks": [{"type": "command", "command": "say done"}]},`)+`
 	}`, f.settings(t))
 	info, err := os.Stat(f.path)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+	assert.Equal(t, testfile.Mode(0o644), info.Mode().Perm())
 }
 
-// Without Git Bash, Claude Code on Windows runs the hook in PowerShell, which reads a quoted command name as a
-// string and the word after it as an error.
-func TestSetup_ConnectOnWindowsWritesHooksBothItsShellsRun(t *testing.T) {
+// Without Git Bash, Claude Code on Windows runs a shell command in PowerShell, which loses the exit status that wakes the
+// session.
+func TestSetup_ConnectOnWindowsWritesHooksThatNeedNoShell(t *testing.T) {
 	executable := `C:\Program Files\Gitika\gitika.exe`
 	oldBuild := `{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "'C:\\Program Files\\Gitika\\gitika.exe' hook"}]}]}}`
 	f := newFixtureOn(t, "windows", executable, &fakeClaudeCode{}, oldBuild)
@@ -268,7 +273,10 @@ func TestSetup_ConnectOnWindowsWritesHooksBothItsShellsRun(t *testing.T) {
 	err := f.setup.Connect(context.Background())
 
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"hooks": `+gitikaHooks("cd 'C:/Program Files/Gitika/'; ./gitika.exe", "", "")+`}`, f.settings(t))
+	program := func(kind string) string {
+		return `"command": "C:\\Program Files\\Gitika\\gitika.exe", "args": ["hook", "` + kind + `"]`
+	}
+	assert.JSONEq(t, `{"hooks": `+hooksRunning(program, "", "")+`}`, f.settings(t))
 	assert.Equal(t, claudecode.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, f.setup.Status(context.Background()))
 }
 

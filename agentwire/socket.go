@@ -16,6 +16,8 @@ import (
 const (
 	socketMode         = 0o600
 	socketProbeTimeout = 250 * time.Millisecond
+	// Windows has a number of its own for a refused connection, WSAECONNREFUSED, which no other system uses.
+	errRefusedOnWindows = syscall.Errno(10061)
 )
 
 // Serialize stale-path recovery and owned-path removal within this application.
@@ -86,7 +88,7 @@ func removeStaleSocket(ctx context.Context, path string) error {
 	if err := probe.Err(); err != nil {
 		return fmt.Errorf("probe socket: %w", err)
 	}
-	if !errors.Is(dialErr, syscall.ECONNREFUSED) {
+	if !errors.Is(dialErr, syscall.ECONNREFUSED) && !errors.Is(dialErr, errRefusedOnWindows) {
 		return fmt.Errorf("probe socket: %w", dialErr)
 	}
 	current, err := os.Lstat(path)

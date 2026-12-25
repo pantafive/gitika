@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pantafive/gitika/settings"
+	"github.com/pantafive/gitika/testfile"
 )
 
 func TestRulesDirectory(t *testing.T) {
@@ -45,7 +46,7 @@ func TestRulesFile_WriteReplacesAtomicallyAndReadsBack(t *testing.T) {
 	assert.Equal(t, "rules: []\n", string(data))
 	info, err := os.Stat(file.Path())
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	assert.Equal(t, testfile.Mode(0o600), info.Mode().Perm())
 }
 
 func TestRulesFile_ReadOfMissingFileIsNotExist(t *testing.T) {
