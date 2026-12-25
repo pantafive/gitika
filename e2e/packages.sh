@@ -18,18 +18,20 @@ else
 fi
 failed=0
 check() { local what=$1; shift; if "$@"; then echo "ok: $what"; else echo "FAILED: $what"; failed=1; fi; }
-current() { ! readlink /proc/$(pgrep -xo gitika)/exe | grep -q deleted; }
+current() { readlink /proc/$(pgrep -xo gitika)/exe | grep -x /usr/bin/gitika; }
 
 useradd -m jane
 mkdir -p "$pictures" && chown jane "$pictures"
-check "the package installs" add "$old"/*.$kind
+check "the package installs" add ./"$old"/*.$kind
 su jane -c "KEEP=1 dbus-run-session -- e2e/linux.sh none /usr/bin/gitika '$pictures'" &
+scenario=$!
 for _ in $(seq 60); do [ -e "$pictures/account-without-a-keyring.png" ] && break; sleep 1; done
 check "the app shows itself" [ -e "$pictures/account-without-a-keyring.png" ]
-check "the next version installs" add "$new"/*.$kind
+check "the next version installs" add ./"$new"/*.$kind
 sleep 12
 check "the app runs on as the next version" current
 check "the package is removed" remove
 sleep 2
 check "the app ended" sh -c '! pgrep -x gitika'
+check "the scenario ends well" wait $scenario
 exit $failed

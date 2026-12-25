@@ -3,6 +3,7 @@
 set -eu
 here=$(dirname "$0")
 work=$(mktemp -d)
+[ "${OS:-}" != Windows_NT ] || work=$(cygpath -m "$work")
 MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=api.github.com \
   -addext subjectAltName=DNS:api.github.com -keyout "$work/key.pem" -out "$work/cert.pem" 2>/dev/null
 cat "$work/cert.pem" "$work/key.pem" >"$work/both.pem"
