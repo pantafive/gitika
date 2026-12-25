@@ -15,13 +15,14 @@ import (
 )
 
 func TestRulesDirectory(t *testing.T) {
+	absolute := t.TempDir()
 	cases := []struct {
 		name string
 		goos string
 		env  map[string]string
 		want string
 	}{
-		{"xdg config home wins", "darwin", map[string]string{"XDG_CONFIG_HOME": "/srv/config"}, filepath.Join("/srv/config", "gitika")},
+		{"xdg config home wins", "darwin", map[string]string{"XDG_CONFIG_HOME": absolute}, filepath.Join(absolute, "gitika")},
 		{"macos falls back to dot config", "darwin", nil, filepath.Join("/home/jane-doe", ".config", "gitika")},
 		{"linux falls back to dot config", "linux", nil, filepath.Join("/home/jane-doe", ".config", "gitika")},
 		{"relative xdg path is ignored", "linux", map[string]string{"XDG_CONFIG_HOME": "config"}, filepath.Join("/home/jane-doe", ".config", "gitika")},
