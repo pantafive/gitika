@@ -78,6 +78,11 @@ var trayLight []byte
 //go:embed build/tray-dark.png
 var trayDark []byte
 
+// build/appicon.png at 64 px.
+//
+//go:embed build/tray-app.png
+var trayApp []byte
+
 //go:embed all:frontend/dist
 var assets embed.FS
 
@@ -232,7 +237,7 @@ func main() {
 		WakeChat:   sessionHost.Wake,
 	})
 	app.RegisterService(application.NewServiceWithOptions(service, application.ServiceOptions{MarshalError: desktop.MarshalFailure}))
-	tray = desktop.NewTray(app, desktop.TrayIcons{LightTheme: trayLight, DarkTheme: trayDark}, service)
+	tray = desktop.NewTray(app, desktop.TrayIcons{LightTheme: trayLight, DarkTheme: trayDark, AnyTheme: trayApp}, service)
 
 	if err := app.Run(); err != nil {
 		logger.Error("application stopped", "error", err)

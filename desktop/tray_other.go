@@ -3,12 +3,19 @@
 package desktop
 
 import (
+	"runtime"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/pantafive/gitika/i18n"
 )
 
 func setTrayIcon(_ *application.App, systemTray *application.SystemTray, icons TrayIcons) {
+	if runtime.GOOS == "linux" {
+		// The panel of GNOME is black in the light theme too, and nothing tells the colour of the others.
+		systemTray.SetIcon(icons.AnyTheme)
+		return
+	}
 	systemTray.SetIcon(icons.LightTheme).SetDarkModeIcon(icons.DarkTheme)
 }
 
