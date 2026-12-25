@@ -1,7 +1,8 @@
 #!/bin/bash
 # The app's whole path on Linux, inside a session bus: dbus-run-session -- e2e/linux.sh <desktop> <app> <pictures>
+# <folder of the next version>
 set -u
-desktop=$1 app=$2 pictures=$3
+desktop=$1 app=$2 pictures=$3 new=${4:-}
 here=$(dirname "$0")
 forge=http://127.0.0.1:18081
 mkdir -p "$pictures"
@@ -86,6 +87,7 @@ xdotool key Return
 if [ "$desktop" = none ]; then
   sleep 5
   picture account-without-a-keyring
+  wait $running
   exit $failed
 fi
 check "the account is added" grep -q jane-doe ~/.config/gitika/settings.json
@@ -116,10 +118,28 @@ click 374 312 # Connect Codex
 check "Codex has the hooks" grep -q gitika ~/.codex/hooks.json
 sleep 3
 click 400 490 # Open at login
-check "the app starts at login" grep -r "Gitika App" ~/.config/autostart
-cat ~/.config/autostart/*
+check "the app starts at login" grep -r /usr/bin/gitika ~/.config/autostart
 picture agents-connected
 python3 "$here/claude.py" claude 18081 "$pictures/claude.jsonl" || failed=1
+python3 "$here/codex.py" 18081 "$pictures/codex.jsonl" codex || failed=1
 xdotool key ctrl+r sleep 3
 picture notification
+[ "$desktop" = XFCE ] || exit $failed
+
+picture a-new-version
+sudo apt-get install -y "$new"/*.deb >/dev/null
+is_new() { ! readlink /proc/$running/exe | grep deleted; }
+xdotool key Escape
+check "the app runs on as the next version" is_new
+sleep 5
+"$app"
+xdotool sleep 2 key ctrl+4 sleep 2
+picture the-new-version
+sudo apt-get remove -y gitika >/dev/null
+check "the app ended" sh -c "! kill -0 $running"
+check "Claude Code has no hook of it" sh -c '! grep gitika ~/.claude/settings.json'
+check "Claude Code has no server of it" sh -c '! claude mcp list | grep gitika'
+check "Codex has no hook of it" sh -c '! grep gitika ~/.codex/hooks.json'
+check "Codex has no server of it" sh -c '! codex mcp list | grep gitika'
+check "nothing starts at login" sh -c '! ls ~/.config/autostart | grep gitika'
 exit $failed

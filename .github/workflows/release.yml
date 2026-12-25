@@ -151,3 +151,41 @@ jobs:
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -am "gitika $VERSION"
           git push
+
+  # After the release for macOS is public, so that a failure here holds back nothing but its own system. Re-running a
+  # failed job adds its files to the same release; until then the app on that system offers no update.
+  packages:
+    name: Packages for ${{ matrix.system }}
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows, linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: GTK and WebKitGTK, which wails3 needs too, and the installer's compiler
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev nsis
+
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: "2026.11.5"
+          install_args: go node task go:github.com/wailsapp/wails/v3/cmd/wails3
+
+      - name: Build
+        run: mise exec -- build/release.sh ${{ matrix.system }} "${GITHUB_REF_NAME#v}"
+
+      # After the build, so that no package installed or run by it can reach the signing key.
+      - name: Sign the update for Windows
+        if: matrix.system == 'windows'
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: build/windows/sign-update.sh "dist/Gitika-${GITHUB_REF_NAME#v}-windows-x64.zip"
+
+      - name: Add the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
