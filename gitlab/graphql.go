@@ -1,0 +1,42 @@
+package gitlab
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/pantafive/gitika/forge"
+)
+
+// graphQL decodes the data of a query into out. GitLab answers 200 to a query it refused, so any error it lists
+// fails the whole query.
+func (c *Client) graphQL(ctx context.Context, query string, variables map[string]string, out any) error {
+	body, err := json.Marshal(map[string]any{"query": query, "variables": variables})
+	if err != nil {
+		return fmt.Errorf("encoding gitlab query: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.webURL()+"/api/graphql", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("building gitlab query: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	response := struct {
+		Data   any
+		Errors []struct{ Message string }
+	}{Data: out}
+	if err := c.doRequest(req, func(resp *http.Response) error {
+		return json.NewDecoder(resp.Body).Decode(&response)
+	}); err != nil {
+		return err
+	}
+	if len(response.Errors) > 0 {
+		return &forge.RefusalError{Message: response.Errors[0].Message}
+	}
+	if response.Data == nil {
+		return errors.New("gitlab returned no data")
+	}
+	return nil
+}

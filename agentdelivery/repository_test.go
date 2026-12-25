@@ -127,6 +127,10 @@ func TestRepositoryFailuresTruncationPauseAndUnwatch(t *testing.T) {
 	assert.Empty(t, f.hub.BeginRepositoryScans(nil, ""), "a failed scan waits for its retry time")
 	f.now = status.RetryAt
 
+	f.scan(t, watch.RepositoryRead{RetryAt: f.now.Add(time.Minute)}, nil)
+	assert.Empty(t, f.hub.BeginRepositoryScans(nil, ""), "a read near the rate limit puts off the next one")
+	f.now = f.now.Add(time.Minute)
+
 	f.scan(t, watch.RepositoryRead{Threads: []watch.RepositoryThread{thread(9, watch.TopicIssue, stranger)}, Truncated: true}, nil)
 	status, err = f.sub.RepositoryWatch(f.watch.ID)
 	require.NoError(t, err)

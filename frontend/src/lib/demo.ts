@@ -44,13 +44,14 @@ import { hostOf, webHome } from "./vocabulary";
 const minute = 60_000;
 const syncDuration = 1200;
 const minimumTokenLength = 8;
+const signInAnswer = 300;
 const signInApproval = 3000;
 const signInLifetime = 15 * minute;
 
 const deviceVerification: Record<Forge, string> = {
   [Forge.$zero]: "",
   [Forge.GitHub]: "https://github.com/login/device",
-  [Forge.GitLab]: "https://gitlab.com/oauth/device",
+  [Forge.GitLab]: "https://gitlab.com/oauth/authorize",
 };
 
 const graphQLHourlyLimit = 5000;
@@ -332,9 +333,14 @@ export class DemoBackend implements Backend {
 
   async startSignIn(forge: Forge): Promise<void> {
     clearTimeout(this.signInTimer);
+    const starting = { ...idleSignIn, forge, isActive: true };
+    this.signIn = starting;
+    this.changed();
+    await new Promise((resolve) => setTimeout(resolve, signInAnswer));
+    if (this.signIn !== starting) return;
     this.signIn = {
       forge,
-      userCode: this.signInContent.userCode,
+      userCode: forge === Forge.GitLab ? "" : this.signInContent.userCode,
       verificationUrl: deviceVerification[forge],
       expiresAt: new Date(Date.now() + signInLifetime).toISOString(),
       isActive: true,

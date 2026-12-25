@@ -77,7 +77,7 @@ func (s *server) watchDiscovered(ctx context.Context, urls []string) toolResult 
 			return errorResult("Automatic subscription could not be established: " + problem)
 		}
 		if len(response.Topics) > 0 {
-			added = append(added, url)
+			added = append(added, url+confidentialMark(response.Topics[0].Confidential))
 		}
 	}
 	if len(added) == 0 {
@@ -100,7 +100,7 @@ func syncContextRegistration() toolRegistration {
 	return toolRegistration{
 		toolDefinition: toolDefinition{
 			Name:        toolSyncContext,
-			Description: "Watch the current branch's open pull request and the issues it closes. Call it once the session's worktree is known, and again after changing worktrees or opening a pull request. Does not read event bodies or modify GitHub.",
+			Description: "Watch the current branch's open pull or merge request and the issues it closes, found with the GitHub CLI or, in a GitLab repository, with glab. Call it once the session's worktree is known, and again after changing worktrees or opening a pull request. Does not read event bodies or modify GitHub or GitLab.",
 			InputSchema: toolInputSchema{
 				Type:       "object",
 				Required:   []string{"cwd"},

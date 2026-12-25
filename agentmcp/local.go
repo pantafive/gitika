@@ -1,6 +1,7 @@
 package agentmcp
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -33,16 +34,23 @@ func RunLocal(ctx context.Context, options LocalOptions) error {
 	})
 }
 
+// repositoryCommandTimeout leaves room for glab, which takes several seconds to answer from gitlab.com.
+const repositoryCommandTimeout = 20 * time.Second
+
 func runRepositoryCommand(ctx context.Context, directory string, arguments ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, repositoryCommandTimeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, arguments[0], arguments[1:]...) //nolint:gosec // fixed git and gh arguments; no shell
+	command := exec.CommandContext(ctx, arguments[0], arguments[1:]...) //nolint:gosec // fixed git, gh and glab arguments; no shell
 	command.Dir = directory
 	if arguments[0] == "git" {
 		command.Env = append(command.Environ(), "LC_ALL=C")
 	}
-	output, err := command.CombinedOutput()
+	// glab writes notices of its own updates to stderr even when it succeeds.
+	var problems bytes.Buffer
+	command.Stderr = &problems
+	output, err := command.Output()
 	if err != nil {
+		output = append(output, problems.Bytes()...)
 		if cause := ctx.Err(); cause != nil {
 			err = cause
 		}

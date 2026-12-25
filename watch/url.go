@@ -1,7 +1,6 @@
 package watch
 
 import (
-	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -9,11 +8,16 @@ import (
 	"strings"
 )
 
-var errGitLabUnsupported = errors.New("GitLab merge requests and issues are not supported yet")
-
 var topicTypesByPath = map[string]TopicType{
 	"pull":   TopicPullRequest,
 	"issues": TopicIssue,
+}
+
+// GitLab puts "-" between a project, which may lie in nested groups, and its pages.
+var gitLabTopicTypesByPath = map[string]TopicType{
+	"merge_requests": TopicPullRequest,
+	"issues":         TopicIssue,
+	"work_items":     TopicIssue,
 }
 
 type Location struct {
@@ -24,7 +28,15 @@ type Location struct {
 	Type TopicType
 }
 
-// Host and repository come back lowercased: GitHub names are case-insensitive, and two sessions pasting the
+// Names tells whether the location is the page of a watched topic. The page's own path is compared too, for a forge
+// installed under a path.
+func (l Location) Names(topic WatchedTopic) bool {
+	page, err := ParseURL(topic.URL)
+	isRepository := page.Repository == l.Repository || strings.EqualFold(topic.Repository, l.Repository)
+	return err == nil && page.Host == l.Host && isRepository && topic.Number == l.Number && topic.Answers(l.Type)
+}
+
+// Host and repository come back lowercased: the names are case-insensitive, and two sessions pasting the
 // same topic in different case must share one watch.
 func ParseURL(raw string) (Location, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -35,25 +47,26 @@ func ParseURL(raw string) (Location, error) {
 		return Location{}, fmt.Errorf("%q is not a web URL of an issue or pull request", raw)
 	}
 	segments := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if i := slices.Index(segments, "-"); i >= 0 && i+1 < len(segments) &&
-		(segments[i+1] == "merge_requests" || segments[i+1] == "issues") {
-		return Location{}, errGitLabUnsupported
+	types, project := topicTypesByPath, 2
+	if i := slices.Index(segments, "-"); i >= 2 {
+		types, project = gitLabTopicTypesByPath, i
+		segments = slices.Delete(segments, i, i+1)
 	}
 	topicType, known := TopicType(""), false
-	if len(segments) >= 4 {
-		topicType, known = topicTypesByPath[segments[2]]
+	if len(segments) >= project+2 {
+		topicType, known = types[segments[project]]
 	}
 	if !known {
 		return Location{}, fmt.Errorf(
-			"%q is not an issue or pull request URL: expected https://<host>/<owner>/<repo>/pull/<number> or …/issues/<number>", raw)
+			"%q is not an issue or pull request URL: expected https://<host>/<owner>/<repo>/pull/<number> or …/issues/<number>, or on GitLab https://<host>/<project>/-/merge_requests/<number> or …/-/issues/<number>", raw)
 	}
-	number, err := strconv.Atoi(segments[3])
+	number, err := strconv.Atoi(segments[project+1])
 	if err != nil || number <= 0 {
 		return Location{}, fmt.Errorf("%q has no valid issue or pull request number", raw)
 	}
 	return Location{
 		Host:       strings.ToLower(u.Host),
-		Repository: strings.ToLower(segments[0] + "/" + segments[1]),
+		Repository: strings.ToLower(strings.Join(segments[:project], "/")),
 		Number:     number,
 		Type:       topicType,
 	}, nil

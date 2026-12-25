@@ -48,6 +48,8 @@ type Work struct {
 	Conflicts  inbox.Relation
 	Changes    bool
 	ReviewOpen bool
+	// Confidential is true for a confidential issue on GitLab.
+	Confidential bool
 	// Workflow and Branch name a CI run; DeploymentReview tells that the run waits at an environment the account can
 	// approve.
 	Workflow         string

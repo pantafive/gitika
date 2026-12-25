@@ -69,29 +69,33 @@ func (c *agentConnection) resolveAuthorScope(scope *watch.AuthorScope) (watch.Au
 	if err != nil {
 		return parsed, err
 	}
-	parsed.Account, err = c.repositoryAccount(parsed.RepositoryURL, scope.Account)
-	return parsed, err
+	account, err := c.repositoryAccount(parsed.RepositoryURL, scope.Account)
+	if err != nil {
+		return watch.AuthorScope{}, err
+	}
+	parsed.Repository = account.RepositoryAt(parsed.Repository)
+	return parsed.On(account.ID)
 }
 
 // repositoryAccount picks the signed-in account that reads a repository: the requested one, or the only one on its host.
-func (c *agentConnection) repositoryAccount(repositoryURL string, requested forge.AccountID) (forge.AccountID, error) {
+func (c *agentConnection) repositoryAccount(repositoryURL string, requested forge.AccountID) (forge.Account, error) {
 	location, err := url.Parse(repositoryURL)
 	if err != nil {
-		return "", err
+		return forge.Account{}, err
 	}
 	candidates := accountsOnHost(c.watch.accounts(), location.Host)
 	if requested != "" {
 		for _, candidate := range candidates {
 			if candidate.account.ID == requested {
-				return requested, nil
+				return candidate.account, nil
 			}
 		}
-		return "", errors.New("selected GitHub account is not signed in on the repository host")
+		return forge.Account{}, errors.New("selected account is not signed in on the repository host")
 	}
 	if len(candidates) != 1 {
-		return "", errors.New("repository host needs exactly one signed-in GitHub account; supply account explicitly")
+		return forge.Account{}, errors.New("repository host needs exactly one signed-in account; supply account explicitly")
 	}
-	return candidates[0].account.ID, nil
+	return candidates[0].account, nil
 }
 
 func (w *agentWatch) refreshAuthors(ctx context.Context, scans []agentdelivery.AuthorScan) {

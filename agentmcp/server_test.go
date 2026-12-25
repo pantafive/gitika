@@ -504,6 +504,28 @@ func TestWatchSuggestsClosingIssuesThatAreNotWatched(t *testing.T) {
 		"Watch the ones that matter for this task by passing their URLs to watch."), withoutWrapperNames(s.toolResult(1)))
 }
 
+func TestAnswersMarkAConfidentialIssue(t *testing.T) {
+	s := startSession(t, true)
+	secret, closes := launchIssue, rocket
+	secret.Confidential = true
+	closes.ClosingIssues = []watch.Reference{{Repository: "octo-org/rocket", Number: 4, Title: "Leak", URL: "https://gitlab.example.com/octo-org/rocket/-/issues/4", Confidential: true}}
+
+	s.callTool(1, "watch", map[string]any{"urls": []string{rocketURL}})
+	app := s.connection()
+	app.answer(t, agentwire.Response{})
+	app.answer(t, agentwire.Response{Topics: []watch.WatchedTopic{closes, secret}})
+	app.answer(t, agentwire.Response{Topics: []watch.WatchedTopic{closes, secret}})
+	watched := s.toolResult(1).Content[0].Text
+	s.callTool(2, "list_watched", nil)
+	app.answer(t, agentwire.Response{Topics: []watch.WatchedTopic{closes, secret}})
+	listed := s.toolResult(2).Content[0].Text
+
+	assert.Contains(t, watched, rocketURL+")\n", "a pull request carries no mark")
+	assert.Contains(t, watched, rocketIssueURL+")"+watch.ConfidentialMark)
+	assert.Contains(t, watched, "/issues/4)"+watch.ConfidentialMark)
+	assert.Contains(t, listed, rocketIssueURL+")"+watch.ConfidentialMark)
+}
+
 func TestWatchPromptAsksToFindTheBranchPullRequestAndItsIssues(t *testing.T) {
 	s := startSession(t, false)
 	s.request(1, "prompts/list", nil)

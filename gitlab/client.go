@@ -9,12 +9,15 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/pantafive/gitika/forge"
 
-	"github.com/pantafive/gitika/conversation"
 	"github.com/pantafive/gitika/inbox"
 	"github.com/pantafive/gitika/redirect"
 	"github.com/pantafive/gitika/signin"
@@ -22,6 +25,7 @@ import (
 
 const (
 	todosPerPage  = 100
+	noteBatchSize = 50
 	maxTodoPages  = 10
 	errorBodySize = 512
 )
@@ -30,20 +34,29 @@ const errNotApprover = "GitLab refused the approval: you are not an eligible app
 
 type Client struct {
 	account forge.Account
-	token   string
+	token   atomic.Pointer[string]
 	// GitLab takes an OAuth access token, which browser sign-in gets, only as a bearer token, and a personal
 	// access token in PRIVATE-TOKEN.
 	isOAuth bool
 	http    *http.Client
+	// clockLead is how far the server's clock, by its last answer, is ahead of this computer's.
+	clockLead atomic.Int64
+	pace      pace
+
+	mu sync.Mutex
+	// commented are the merge requests the viewer commented on, read up to commentedThrough.
+	commented        []string
+	commentedThrough time.Time
 }
 
 func New(account forge.Account, credential signin.Credential, httpClient *http.Client) *Client {
-	return &Client{
+	client := &Client{
 		account: account,
-		token:   credential.AccessToken,
 		isOAuth: credential.Source == signin.SourceBrowser,
 		http:    redirect.ConfinedToOrigin(httpClient),
 	}
+	client.token.Store(&credential.AccessToken)
+	return client
 }
 
 func (c *Client) Viewer(ctx context.Context) (string, error) {
@@ -58,7 +71,8 @@ func (c *Client) Viewer(ctx context.Context) (string, error) {
 
 // Notifications lists the pending to-dos created since the checkpoint. GitLab has no date filter for to-dos and lists
 // them newest first, so paging stops at the first one stored already or older than the checkpoint; the page cap
-// only cuts short a first refresh with more than a week's backlog, whose oldest to-dos are left out.
+// only cuts short a first refresh with more than a week's backlog, whose oldest to-dos are left out. A stored to-do of
+// an issue that is confidential now is listed again, since the issue may have become so after it was stored.
 func (c *Client) Notifications(ctx context.Context, checkpoint inbox.Checkpoint) ([]inbox.Notification, error) {
 	query := url.Values{
 		"state":    {todoPending},
@@ -72,20 +86,47 @@ func (c *Client) Notifications(ctx context.Context, checkpoint inbox.Checkpoint)
 		if err != nil {
 			return nil, err
 		}
+		hasOlder := false
 		for _, t := range page {
 			notification := t.notification(c.account.ID)
-			if checkpoint.Has(notification) || notification.UpdatedAt.Before(checkpoint.Since) {
-				return notifications, nil
+			isStored := checkpoint.Has(notification)
+			hasOlder = hasOlder || isStored || notification.UpdatedAt.Before(checkpoint.Since)
+			if !hasOlder || isStored && notification.Confidential {
+				notifications = append(notifications, notification)
 			}
-			notifications = append(notifications, notification)
 		}
 		next := header.Get("X-Next-Page")
-		if next == "" {
-			return notifications, nil
+		if hasOlder || next == "" {
+			break
 		}
 		query.Set("page", next)
 	}
-	return notifications, nil
+	return notifications, c.markInternal(ctx, notifications)
+}
+
+// markInternal finds the mentions in internal notes, which a to-do does not tell.
+func (c *Client) markInternal(ctx context.Context, notifications []inbox.Notification) error {
+	for batch := range slices.Chunk(notifications, noteBatchSize) {
+		var query strings.Builder
+		for i, n := range batch {
+			if _, note, isNote := strings.Cut(n.URL, "#note_"); isNote && !n.Confidential {
+				fmt.Fprintf(&query, "n%d: note(id: %q) { internal }\n", i, "gid://gitlab/Note/"+note)
+			}
+		}
+		if query.Len() == 0 {
+			continue
+		}
+		data := map[string]*struct{ Internal bool }{}
+		if err := c.graphQL(ctx, "{ "+query.String()+"}", nil, &data); err != nil {
+			return fmt.Errorf("reading the notes of gitlab to-dos: %w", err)
+		}
+		for i := range batch {
+			if note := data["n"+strconv.Itoa(i)]; note != nil {
+				batch[i].Confidential = note.Internal
+			}
+		}
+	}
+	return nil
 }
 
 // A to-do names no CI run, so there is no branch to ask about.
@@ -95,15 +136,6 @@ func (c *Client) Branches(context.Context, []inbox.BranchRef) ([]inbox.Branch, e
 
 func (c *Client) MarkRead(context.Context, string) error {
 	return fmt.Errorf("gitlab: marking a to-do read: %w", forge.ErrUnsupported)
-}
-
-// GitLab discussions can be resolved too, but reading them is not built yet.
-func (c *Client) Conversations(context.Context) ([]conversation.Conversation, error) {
-	return nil, fmt.Errorf("gitlab conversations: %w", forge.ErrUnsupported)
-}
-
-func (c *Client) ResolveThread(context.Context, string) error {
-	return fmt.Errorf("gitlab: resolving a thread: %w", forge.ErrUnsupported)
 }
 
 // GitLab answers 401 both to a rejected token and to a user who may not approve; asking who the token belongs to
@@ -170,6 +202,34 @@ func (c *Client) getJSON(ctx context.Context, path string, query url.Values, int
 	return header, err
 }
 
+// everyPage reads a list to its last page.
+func everyPage[T any](ctx context.Context, c *Client, path string, query url.Values) ([]T, error) {
+	query.Set("per_page", "100")
+	var all []T
+	for page := "1"; page != ""; {
+		query.Set("page", page)
+		var items []T
+		header, err := c.getJSON(ctx, path, query, &items)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, items...)
+		page = header.Get("X-Next-Page")
+	}
+	return all, nil
+}
+
+// serverTime is a moment of this computer's clock by the server's, known from the first answer on. Whatever the server
+// dates is to be compared with it.
+func (c *Client) serverTime(moment time.Time) time.Time {
+	return moment.Add(time.Duration(c.clockLead.Load()))
+}
+
+// webURL is where people open the server, with the path GitLab may be installed under.
+func (c *Client) webURL() string {
+	return strings.TrimSuffix(strings.TrimRight(c.account.BaseURL, "/"), "/api/v4")
+}
+
 func (c *Client) do(ctx context.Context, method, path string, read func(*http.Response) error) (err error) {
 	endpoint := strings.TrimRight(c.account.BaseURL, "/") + path
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, http.NoBody)
@@ -181,12 +241,15 @@ func (c *Client) do(ctx context.Context, method, path string, read func(*http.Re
 
 func (c *Client) doRequest(req *http.Request, read func(*http.Response) error) (err error) {
 	if c.isOAuth {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+		req.Header.Set("Authorization", "Bearer "+*c.token.Load())
 	} else {
-		req.Header.Set("PRIVATE-TOKEN", c.token)
+		req.Header.Set("PRIVATE-TOKEN", *c.token.Load())
 	}
 	req.Header.Set("Accept", "application/json")
 
+	if c.pace.isRefused() {
+		return fmt.Errorf("gitlab: %s %s: waiting for the rate limit to reset: %w", req.Method, req.URL.Path, forge.ErrRateLimited)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return fmt.Errorf("gitlab: %s %s: %w", req.Method, req.URL.Path, err)
@@ -194,6 +257,10 @@ func (c *Client) doRequest(req *http.Request, read func(*http.Response) error) (
 	defer func() {
 		err = errors.Join(err, resp.Body.Close())
 	}()
+	if at, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
+		c.clockLead.Store(int64(time.Until(at)))
+	}
+	c.pace.observe(resp, c.serverTime(time.Now()))
 	if resp.StatusCode == http.StatusUnauthorized {
 		return fmt.Errorf("gitlab: %s %s: %w", req.Method, req.URL.Path, forge.ErrUnauthorized)
 	}
@@ -212,10 +279,13 @@ func statusError(resp *http.Response) error {
 	if strings.Contains(said, "insufficient_scope") || strings.Contains(said, "insufficient_granular_scope") {
 		return fmt.Errorf("status %s: %s: %w", resp.Status, said, forge.ErrMissingScope)
 	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return fmt.Errorf("status %s: %s: %w", resp.Status, said, forge.ErrRateLimited)
+	}
 	return fmt.Errorf("status %s: %s", resp.Status, said)
 }
 
 // To-dos have no read state: the only transition is done.
 func (c *Client) Capabilities() forge.Capabilities {
-	return forge.Capabilities{HasReadState: false, HasHistory: true}
+	return forge.Capabilities{HasReadState: false, HasHistory: true, HasConversations: true}
 }

@@ -182,6 +182,7 @@ export const en = {
   "accounts.empty.body": "Add a GitHub or GitLab account to start.",
   "accounts.synced": "Synced {time}",
   "accounts.syncFailed": "Sync failed",
+  "accounts.experimental": "Experimental",
   "accounts.notSynced": "Not synced yet",
   "accounts.organizationAccess": "Organization access…",
   "accounts.remove": "Remove",
@@ -196,6 +197,7 @@ export const en = {
   "addAccount.scopes.github":
     "Use a classic token with the notifications and repo scopes; fine-grained tokens can't read notifications.",
   "addAccount.scopes.gitlab": "Use a personal access token with the api scope.",
+  "addAccount.gitlab": "GitLab (experimental)",
   "addAccount.signedIn": "Signed in as {login}.",
   "addAccount.signedInAgain": "Signed in as {login} again.",
   "addAccount.retry": "Try again",
@@ -203,6 +205,8 @@ export const en = {
   "addAccount.signIn.hint": "Opens your browser; no token needed.",
   "addAccount.signIn.repo":
     "GitHub asks you to allow notifications and read and write access to all your repositories. It has no smaller permission for an app like Gitika that shows private pull requests. Gitika writes to GitHub only to approve a pull request, resolve a thread or mark a notification, when you or a rule of yours does it.",
+  "addAccount.signIn.gitlab":
+    "This signs in to gitlab.com and asks you to allow access to the GitLab API. A self-managed GitLab instance needs a token.",
   "addAccount.useToken": "Use a token instead",
   "addAccount.server": "Server",
   "addAccount.optional": "optional",
@@ -211,6 +215,7 @@ export const en = {
   "addAccount.token": "Personal access token",
   "addAccount.token.keychain": "The token is kept in the system keychain.",
   "addAccount.token.create": "Create a token on {host}",
+  "addAccount.connecting": "Connecting…",
   "addAccount.checking": "Checking…",
   "addAccount.tokenReplaced": "{login} now signs in with the new token.",
 
@@ -381,7 +386,7 @@ export const en = {
   "ruleEditor.audience.hint": "Agent rules apply to all sessions, including future ones.",
   "ruleEditor.agentDelivery": "AI agent sessions",
   "ruleEditor.then": "Delivery",
-  "ruleEditor.markRead": "Mark as read on GitHub/GitLab",
+  "ruleEditor.markRead": "Mark as read on GitHub",
   "ruleEditor.when": "Match events",
   "ruleEditor.when.hint":
     "Fill only what matters: empty fields match anything, filled ones must all match.",
@@ -466,11 +471,13 @@ export const en = {
   "settings.banners.hint": "Muted and hidden notifications never raise a system notification.",
 
   "signIn.lead": "Confirm this code in your browser",
+  "signIn.lead.browser": "Continue in your browser",
   "signIn.code": "Sign-in code",
   "signIn.copied": "Copied",
   "signIn.copy": "Copy code",
   "signIn.waiting": "Waiting for {forge} · {countdown} left",
   "signIn.expired": "The code has expired",
+  "signIn.expired.browser": "The sign-in has expired",
   "signIn.reopen": "Open browser again",
 
   "chips.remove": "Remove {value}",

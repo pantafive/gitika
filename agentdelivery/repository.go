@@ -263,7 +263,7 @@ func (r *repositoryState) finish(read watch.RepositoryRead, err error, now time.
 		}
 		return nil
 	}
-	r.failures, r.RetryAt, r.LastSuccess = 0, time.Time{}, now
+	r.failures, r.RetryAt, r.LastSuccess = 0, read.RetryAt, now
 	r.Status, r.Error = "active", ""
 	if r.Marks == nil {
 		marks := read.FirstMarks()

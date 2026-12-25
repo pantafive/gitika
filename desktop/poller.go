@@ -247,7 +247,7 @@ func (s *Service) recordConversations(target *connectedAccount, conversations []
 		// A remark on a card still skipped raises no banner.
 		held := target.skips.Held(target.account, target.shownWork(s.book.filter.Decide), target.visibleDiscussions(s.book.filter.Decide))
 		arrivals = slices.DeleteFunc(arrivals, func(arrival conversation.Arrival) bool {
-			return held[inbox.SubjectRef{Repository: arrival.Discussion.Repository, Subject: inbox.SubjectPullRequest, Number: arrival.Discussion.Number}]
+			return held[arrival.Discussion.Ref()]
 		})
 	})
 	if isSkipGone {
@@ -295,7 +295,14 @@ func (s *Service) renew(ctx context.Context, account forge.Account, credential s
 	if !ok {
 		return signin.Credential{}, errSignInExpired
 	}
-	renewed, err := refresher.Refresh(ctx, credential.RefreshToken)
+	if err := ctx.Err(); err != nil {
+		return signin.Credential{}, err
+	}
+	// The forge drops the old tokens before it answers, so giving up on the answer, as quitting does with the poll,
+	// would lose the sign-in.
+	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.deps.FetchTimeout)
+	defer cancel()
+	renewed, err := refresher.Refresh(refreshCtx, credential.RefreshToken)
 	if err != nil {
 		s.deps.Logger.Warn("credential refresh failed", "account", account.ID, "error", err)
 		if errors.Is(err, forge.ErrUnauthorized) {

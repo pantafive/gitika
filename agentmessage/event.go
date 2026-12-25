@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pantafive/gitika/forge"
 	"github.com/pantafive/gitika/watch"
 )
 
@@ -80,7 +81,11 @@ func Detailed(e watch.Event) string {
 		b.WriteString("\n")
 	}
 	if e.Body != "" {
-		b.WriteString("\nGitHub content:\n")
+		source := "GitHub"
+		if e.Topic.Account.Forge() == forge.GitLab {
+			source = "GitLab"
+		}
+		fmt.Fprintf(&b, "\n%s content:\n", source)
 		for line := range strings.Lines(e.Body) {
 			b.WriteString("> " + strings.TrimRight(line, "\r\n") + "\n")
 		}

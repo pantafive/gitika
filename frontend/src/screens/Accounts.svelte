@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Plus, Trash2 } from "@lucide/svelte";
-  import type { Account } from "../lib/api";
+  import { type Account, Forge } from "../lib/api";
   import { t } from "../lib/i18n";
   import { useStore } from "../lib/store.svelte";
   import { host, since } from "../lib/vocabulary";
@@ -65,6 +65,9 @@
           <div class="text">
             <span class="login">{account.login}</span>
             <span class="host">{host(account)}</span>
+            {#if account.forge === Forge.GitLab}
+              <span class="status">{t("accounts.experimental")}</span>
+            {/if}
             {#if status.error}
               <span class="error-text status">{t("accounts.syncFailed")}</span>
             {:else if Date.parse(status.syncedAt) > 0}

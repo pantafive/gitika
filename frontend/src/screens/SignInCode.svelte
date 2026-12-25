@@ -35,24 +35,28 @@
 </script>
 
 <div class="code-screen">
-  <p class="lead">{t("signIn.lead")}</p>
-  <output class="code" aria-label={t("signIn.code")}>{signIn.userCode}</output>
-  <button type="button" class="button" onclick={oncopy}>
-    {#if isCopied}
-      <Check size={16} />
-      {t("signIn.copied")}
-    {:else}
-      <Copy size={16} />
-      {t("signIn.copy")}
-    {/if}
-  </button>
+  {#if signIn.userCode}
+    <p class="lead">{t("signIn.lead")}</p>
+    <output class="code" aria-label={t("signIn.code")}>{signIn.userCode}</output>
+    <button type="button" class="button" onclick={oncopy}>
+      {#if isCopied}
+        <Check size={16} />
+        {t("signIn.copied")}
+      {:else}
+        <Copy size={16} />
+        {t("signIn.copy")}
+      {/if}
+    </button>
+  {:else}
+    <p class="lead">{t("signIn.lead.browser")}</p>
+  {/if}
 
   <p class="waiting" role="status">
     <span class="pulse" aria-hidden="true"></span>
     {#if remaining > 0}
       {t("signIn.waiting", { forge: forgeNames[signIn.forge], countdown })}
     {:else}
-      {t("signIn.expired")}
+      {t(signIn.userCode ? "signIn.expired" : "signIn.expired.browser")}
     {/if}
   </p>
 

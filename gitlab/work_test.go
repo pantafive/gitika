@@ -115,3 +115,88 @@ func TestWorkListsIssuesWithoutTheScopeGitLabComRefuses(t *testing.T) {
 		{Repository: repo, Subject: inbox.SubjectIssue, Number: 4},
 	}, found)
 }
+
+func TestWorkAsksGitLabToLookForConflictsOfTheViewersOwnMergeRequests(t *testing.T) {
+	const answer = `{"target":{"iid":"%d","title":"Tune valve","state":"opened","webUrl":"https://gitlab.example.com/octo-group/rocket/-/merge_requests/%[1]d",
+		"author":{"username":%q},"assignees":{"nodes":[],"pageInfo":{"hasNextPage":false}},"conflicts":%t,"mergeStatusEnum":%q}}`
+	var asked []string
+	own, conflicts, isFailing := "UNCHECKED", false, false
+	client := newForge(t, map[string]http.HandlerFunc{
+		"GET /api/v4/merge_requests": func(w http.ResponseWriter, r *http.Request) {
+			number := map[bool]int{true: 1, false: 2}[r.URL.Query().Get("scope") == "created_by_me"]
+			writeBody(t, w, fmt.Sprintf(`[{"iid":%d,"web_url":"https://gitlab.example.com/octo-group/rocket/-/merge_requests/%[1]d"}]`, number))
+		},
+		"GET /api/v4/issues": func(w http.ResponseWriter, _ *http.Request) { writeBody(t, w, `[]`) },
+		"POST /api/graphql": func(w http.ResponseWriter, _ *http.Request) {
+			writeBody(t, w, `{"data":{"p0":`+fmt.Sprintf(answer, 1, "jane-doe", conflicts, own)+`,"p1":`+fmt.Sprintf(answer, 2, "sam-lee", false, "UNCHECKED")+`}}`)
+		},
+		"GET /api/v4/projects/{project}/merge_requests/{number}": func(w http.ResponseWriter, r *http.Request) {
+			asked = append(asked, r.PathValue("project")+"!"+r.PathValue("number"))
+			if isFailing {
+				http.Error(w, "down", http.StatusInternalServerError)
+				return
+			}
+			writeBody(t, w, `{}`)
+		},
+	})
+	read := func() map[int]inbox.Relation {
+		work, err := client.Work(t.Context())
+		require.NoError(t, err)
+		found := map[int]inbox.Relation{}
+		for _, item := range work {
+			found[item.Number] = item.Conflicts
+		}
+		return found
+	}
+
+	assert.Equal(t, map[int]inbox.Relation{1: inbox.Unknown, 2: inbox.Unknown}, read())
+	isFailing = true
+	assert.Equal(t, map[int]inbox.Relation{1: inbox.Unknown, 2: inbox.Unknown}, read(), "a check that fails takes nothing else away")
+	own, conflicts = "CANNOT_BE_MERGED", true
+	assert.Equal(t, map[int]inbox.Relation{1: inbox.Present, 2: inbox.Unknown}, read())
+	assert.Equal(t, []string{"octo-group/rocket!1", "octo-group/rocket!1"}, asked)
+}
+
+func TestAMergeRequestThatIsMergingCountsAsOpen(t *testing.T) {
+	const listed = `{"iid":%d,"web_url":"https://gitlab.example.com/octo-group/rocket/-/merge_requests/%[1]d"}`
+	const answer = `{"target":{"iid":"%d","title":"Tune valve","state":%q,"webUrl":"https://gitlab.example.com/octo-group/rocket/-/merge_requests/%[1]d"}}`
+	client := newForge(t, map[string]http.HandlerFunc{
+		"GET /api/v4/merge_requests": func(w http.ResponseWriter, _ *http.Request) {
+			writeBody(t, w, "["+fmt.Sprintf(listed, 1)+","+fmt.Sprintf(listed, 2)+"]")
+		},
+		"GET /api/v4/issues": func(w http.ResponseWriter, _ *http.Request) { writeBody(t, w, `[]`) },
+		"POST /api/graphql": func(w http.ResponseWriter, _ *http.Request) {
+			writeBody(t, w, `{"data":{"p0":`+fmt.Sprintf(answer, 1, "opened")+`,"p1":`+fmt.Sprintf(answer, 2, "locked")+`}}`)
+		},
+	})
+
+	work, err := client.Work(t.Context())
+
+	require.NoError(t, err)
+	require.Len(t, work, 2)
+	assert.False(t, work[0].Closed || work[1].Closed)
+}
+
+func TestWorkOfAGitLabInstalledUnderAPathNamesTheProjectAlone(t *testing.T) {
+	const page = "https://example.com/gitlab/octo-group/rocket/-/merge_requests/42"
+	var asked map[string]string
+	client := newForgeUnder(t, "/gitlab", map[string]http.HandlerFunc{
+		"GET /api/v4/merge_requests": func(w http.ResponseWriter, _ *http.Request) {
+			writeBody(t, w, `[{"iid":42,"web_url":"`+page+`"}]`)
+		},
+		"GET /api/v4/issues": func(w http.ResponseWriter, _ *http.Request) { writeBody(t, w, `[]`) },
+		"POST /api/graphql": func(w http.ResponseWriter, r *http.Request) {
+			var request struct{ Variables map[string]string }
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+			asked = request.Variables
+			writeBody(t, w, `{"data":{"p0":{"target":{"iid":"42","title":"Tune valve","state":"opened","webUrl":"`+page+`"}}}}`)
+		},
+	})
+
+	work, err := client.Work(t.Context())
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"p0": "octo-group/rocket", "n0": "42"}, asked)
+	require.Len(t, work, 1)
+	assert.Equal(t, inbox.SubjectRef{Repository: "octo-group/rocket", Subject: inbox.SubjectPullRequest, Number: 42}, work[0].SubjectRef)
+}

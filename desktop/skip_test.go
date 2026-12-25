@@ -214,3 +214,18 @@ func TestSkip_AReplySkipSurvivesARestartBeforeConversationsArrive(t *testing.T) 
 	require.NoError(t, err)
 	assert.Len(t, saved, 1)
 }
+
+// GitLab numbers issues and merge requests separately, so the two can share a number.
+func TestSkip_ASkippedPullRequestLeavesTheIssueOfItsNumberLoud(t *testing.T) {
+	ask := reviewerAsks("RC_1", "Why three retries?", 1)
+	h, provider := discussionsHarness(t, "", janesPullRequest(threadOf("PRRT_1", ask)))
+	h.awaitState(t, func(state desktop.State) bool { return len(state.Discussions) == 1 && state.NeedsYou == 1 })
+	require.NoError(t, h.service.Skip(janeOnGitHub.ID, "octo-org/rocket", inbox.SubjectPullRequest, 12))
+
+	issue := richardsIssue(mentionOnIssue("IC_1", "@jane-doe is this resolved?", 2))
+	issue.Number = 12
+	provider.converse(janesPullRequest(threadOf("PRRT_1", ask)), issue)
+	h.service.Refresh()
+
+	assert.Equal(t, []string{"Your turn on issue #12"}, titles(h.notifier.awaitTitle(t, "Your turn on issue #12")))
+}

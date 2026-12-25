@@ -3,6 +3,8 @@ package gitlab_test
 import (
 	"context"
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -29,19 +31,25 @@ const (
 
 func newForge(t *testing.T, routes map[string]http.HandlerFunc) *gitlab.Client {
 	t.Helper()
+	return newForgeUnder(t, "", routes)
+}
+
+// newForgeUnder is a GitLab installed under a path of its host.
+func newForgeUnder(t *testing.T, install string, routes map[string]http.HandlerFunc) *gitlab.Client {
+	t.Helper()
 	mux := http.NewServeMux()
 	for pattern, handler := range routes {
 		mux.HandleFunc(pattern, handler)
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.StripPrefix(install, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("PRIVATE-TOKEN") != testToken {
 			http.Error(w, `{"message":"401 Unauthorized"}`, http.StatusUnauthorized)
 			return
 		}
 		mux.ServeHTTP(w, r)
-	}))
+	})))
 	t.Cleanup(server.Close)
-	account := forge.Account{ID: testAccount, Forge: forge.GitLab, BaseURL: server.URL + "/api/v4", Login: "jane-doe"}
+	account := forge.Account{ID: testAccount, Forge: forge.GitLab, BaseURL: server.URL + install + "/api/v4", Login: "jane-doe"}
 	return gitlab.New(account, signin.Credential{AccessToken: testToken}, server.Client())
 }
 
@@ -73,6 +81,7 @@ func serveTodosIn(t *testing.T, state string, pages ...string) map[string]http.H
 			w.Header().Set("Content-Type", "application/json")
 			writeBody(t, w, pages[page-1])
 		},
+		"POST /api/graphql": func(w http.ResponseWriter, _ *http.Request) { writeBody(t, w, `{"data":{}}`) },
 	}
 }
 
@@ -787,4 +796,67 @@ func TestTodoDestinationProvenance(t *testing.T) {
 			assert.Equal(t, tc.parent, items[0].LinkParentURL)
 		})
 	}
+}
+
+func TestNotificationsTellAMentionInAnInternalNote(t *testing.T) {
+	noted := func(id int) string {
+		return strings.Replace(todoJSON(id, "mentioned", "MergeRequest", "jane-doe"), "/merge_requests/5", fmt.Sprintf("/merge_requests/5#note_%d", id), 1)
+	}
+	routes := serveTodos(t, "["+noted(42)+","+noted(43)+","+todoJSON(44, "assigned", "MergeRequest", "jane-doe")+"]")
+	routes["POST /api/graphql"] = func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.Contains(t, string(body), `gid://gitlab/Note/42`)
+		assert.NotContains(t, string(body), "n2:")
+		writeBody(t, w, `{"data":`+recorded("todoNotes", nil)+`}`)
+	}
+
+	items, err := newForge(t, routes).Notifications(t.Context(), inbox.Checkpoint{})
+
+	require.NoError(t, err)
+	require.Len(t, items, 3)
+	assert.Equal(t, []bool{true, false, false}, []bool{items[0].Confidential, items[1].Confidential, items[2].Confidential})
+}
+
+func TestNotificationsTellAMentionInAConfidentialIssue(t *testing.T) {
+	secret := strings.Replace(todoJSON(1, "mentioned", "Issue", "jane-doe"), `"iid": 5`, `"iid": 5, "confidential": true`, 1)
+	secret = strings.Replace(secret, "/merge_requests/5", "/issues/5#note_43", 1)
+	routes := serveTodos(t, "["+secret+"]")
+	routes["POST /api/graphql"] = func(w http.ResponseWriter, _ *http.Request) { writeBody(t, w, `{"data":{"n0":{"internal":false}}}`) }
+
+	items, err := newForge(t, routes).Notifications(t.Context(), inbox.Checkpoint{})
+
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.True(t, items[0].Confidential, "the note itself is not an internal one")
+}
+
+func TestAStoredToDoTellsThatItsIssueBecameConfidential(t *testing.T) {
+	stored := strings.Replace(todoJSON(1, "mentioned", "Issue", "jane-doe"), "/merge_requests/5", "/issues/5#note_43", 1)
+	routes := serveTodos(t, "["+stored+"]")
+	routes["POST /api/graphql"] = func(w http.ResponseWriter, _ *http.Request) { writeBody(t, w, `{"data":{"n0":{"internal":false}}}`) }
+	box := inbox.New(testAccount)
+	now := time.Date(2026, 10, 12, 10, 0, 0, 0, time.UTC)
+	read := func() inbox.Sync {
+		items, err := newForge(t, routes).Notifications(t.Context(), box.Checkpoint(now))
+		require.NoError(t, err)
+		return box.Sync(items, now)
+	}
+	require.Len(t, read().Arrivals, 1)
+	require.False(t, box.Records()[0].Notification.Confidential)
+
+	maps.Copy(routes, serveTodos(t, "["+strings.Replace(stored, `"iid": 5`, `"iid": 5, "confidential": true`, 1)+"]"))
+
+	assert.Empty(t, read().Arrivals, "it is no news")
+	assert.True(t, box.Records()[0].Notification.Confidential)
+}
+
+func TestATitleInPlaceOfANoteIsNotAComment(t *testing.T) {
+	client := newForge(t, serveTodos(t, "["+todoJSON(1, "directly_addressed", "MergeRequest", "richard-roe")+"]"))
+
+	notifications, err := client.Notifications(context.Background(), inbox.Checkpoint{})
+
+	require.NoError(t, err)
+	require.Len(t, notifications, 1)
+	assert.Empty(t, notifications[0].Body+notifications[0].Excerpt)
 }

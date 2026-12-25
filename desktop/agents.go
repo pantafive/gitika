@@ -62,6 +62,8 @@ type AgentsStatus struct {
 type agentAccount struct {
 	account forge.Account
 	token   string
+	// isRenewing tells a token about to be replaced; the account's own poll does it.
+	isRenewing bool
 }
 
 type tokenWatcher struct {
@@ -261,6 +263,15 @@ type agentPollResult struct {
 	nextAt time.Time
 }
 
+func (r *agentPollResult) putOff(err error) {
+	if r.read.Usage.IsLow() || errors.Is(err, forge.ErrRateLimited) {
+		r.nextAt = time.Now().Add(agentSlowPollInterval)
+	}
+	if r.read.RetryAt.After(r.nextAt) {
+		r.nextAt = r.read.RetryAt
+	}
+}
+
 // isNextDue also holds for a topic watched just now and for a watcher that has not polled yet: both need a baseline
 // however little of the budget is left.
 func (r agentPollResult) isNextDue(watcher watch.Watcher, topics []watch.Topic) bool {
@@ -282,6 +293,9 @@ func (w *agentWatch) poll(ctx context.Context, watched map[forge.AccountID][]wat
 			results <- agentPollResult{account: id, problem: &Failure{Code: FailureUnknownAccount, Detail: string(id)}}
 			continue
 		}
+		if candidate.isRenewing {
+			continue
+		}
 		watcher := w.watcherFor(candidate)
 		if !w.polled[id].isNextDue(watcher, topics) {
 			continue
@@ -295,9 +309,7 @@ func (w *agentWatch) poll(ctx context.Context, watched map[forge.AccountID][]wat
 				w.logger.Warn("watched topic poll failed", "account", id, "error", err)
 			}
 			result := agentPollResult{account: id, watcher: watcher, topics: topics, at: at, read: read, problem: describePollProblem(candidate.account.Login, err)}
-			if read.Usage.IsLow() || errors.Is(err, forge.ErrRateLimited) {
-				result.nextAt = time.Now().Add(agentSlowPollInterval)
-			}
+			result.putOff(err)
 			results <- result
 		})
 	}
@@ -429,6 +441,11 @@ func (w *agentWatch) watcherFor(candidate agentAccount) watch.Watcher {
 	if ok && entry.token == candidate.token {
 		return entry.watcher
 	}
+	if renewable, canRenew := entry.watcher.(watch.Renewable); ok && canRenew {
+		renewable.Renew(candidate.token)
+		w.watchers[candidate.account.ID] = tokenWatcher{token: candidate.token, watcher: entry.watcher}
+		return entry.watcher
+	}
 	entry = tokenWatcher{token: candidate.token, watcher: w.newWatcher(candidate.account, candidate.token)}
 	w.watchers[candidate.account.ID] = entry
 	return entry.watcher
@@ -441,12 +458,14 @@ func (w *agentWatch) resolve(ctx context.Context, raw string) (watch.WatchedTopi
 	}
 	candidates := accountsOnHost(w.accounts(), location.Host)
 	if len(candidates) == 0 {
-		return watch.WatchedTopic{}, fmt.Errorf("no GitHub account on %s is signed in to Gitika", location.Host)
+		return watch.WatchedTopic{}, fmt.Errorf("no account on %s is signed in to Gitika", location.Host)
 	}
 	var problems []error
 	for _, candidate := range candidates {
 		lookupCtx, cancel := context.WithTimeout(ctx, w.timeout)
-		found, err := w.watcherFor(candidate).Lookup(lookupCtx, location.Repository, location.Number)
+		target := location
+		target.Repository = candidate.account.RepositoryAt(location.Repository)
+		found, err := lookup(lookupCtx, w.watcherFor(candidate), target)
 		cancel()
 		if err == nil {
 			return found, nil
@@ -456,10 +475,17 @@ func (w *agentWatch) resolve(ctx context.Context, raw string) (watch.WatchedTopi
 	return watch.WatchedTopic{}, fmt.Errorf("look up %s#%d: %w", location.Repository, location.Number, errors.Join(problems...))
 }
 
+func lookup(ctx context.Context, watcher watch.Watcher, location watch.Location) (watch.WatchedTopic, error) {
+	if typed, ok := watcher.(watch.TypedLookup); ok {
+		return typed.LookupTyped(ctx, location.Repository, location.Number, location.Type)
+	}
+	return watcher.Lookup(ctx, location.Repository, location.Number)
+}
+
 func accountsOnHost(candidates []agentAccount, host string) []agentAccount {
 	var matching []agentAccount
 	for _, candidate := range candidates {
-		if candidate.account.Forge == forge.GitHub && strings.EqualFold(webHost(candidate.account), host) {
+		if strings.EqualFold(webHost(candidate.account), host) {
 			matching = append(matching, candidate)
 		}
 	}
@@ -743,11 +769,7 @@ func (c *agentConnection) proposedFilters(request agentwire.Request) (watch.Filt
 		return watch.Filters{}, err
 	}
 	for _, topic := range c.subscription.List() {
-		watchedLocation, err := watch.ParseURL(topic.URL)
-		if err != nil {
-			return watch.Filters{}, fmt.Errorf("reading watched URL: %w", err)
-		}
-		if watchedLocation.Host == location.Host && strings.EqualFold(topic.Repository, location.Repository) && topic.Number == location.Number {
+		if location.Names(topic) {
 			filters.Topics = replaceTopicFilter(filters.Topics, topic.Topic, request.Filter)
 			return filters, filters.Validate()
 		}
@@ -761,7 +783,7 @@ func (c *agentConnection) unwatch(raw string) error {
 		return err
 	}
 	for _, watched := range c.subscription.List() {
-		if watched.Repository == location.Repository && watched.Number == location.Number {
+		if location.Names(watched) {
 			c.subscription.Unwatch(watched.Topic)
 			return nil
 		}
@@ -907,8 +929,11 @@ func (s *Service) agentAccounts() []agentAccount {
 	defer s.mu.Unlock()
 	var accounts []agentAccount
 	for _, candidate := range s.accounts {
-		if candidate.account.Forge == forge.GitHub && candidate.provider != nil {
-			accounts = append(accounts, agentAccount{account: candidate.account, token: candidate.credential.AccessToken})
+		if candidate.provider != nil {
+			accounts = append(accounts, agentAccount{
+				account: candidate.account, token: candidate.credential.AccessToken,
+				isRenewing: needsRefresh(candidate.credential, s.deps.Now()),
+			})
 		}
 	}
 	return accounts

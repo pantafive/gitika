@@ -33,6 +33,22 @@ func NewAccount(kind Kind, baseURL, login string) (Account, error) {
 	return Account{ID: id, Forge: kind, BaseURL: baseURL, Login: login}, nil
 }
 
+// Forge is the kind of forge the account is on, which its ID starts with.
+func (id AccountID) Forge() Kind {
+	kind, _, _ := strings.Cut(string(id), ":")
+	return Kind(kind)
+}
+
+// RepositoryAt is the repository a path of the account's website names: GitLab may be installed under a path of its own.
+func (a Account) RepositoryAt(path string) string {
+	base, err := url.Parse(a.BaseURL)
+	if err != nil || a.Forge != GitLab {
+		return path
+	}
+	install := strings.Trim(strings.TrimSuffix(strings.TrimRight(base.Path, "/"), "/api/v4"), "/")
+	return strings.TrimPrefix(path, strings.ToLower(install)+"/")
+}
+
 // Address is login@host as people know the account, the way rules name it.
 func (a Account) Address() string {
 	host := a.BaseURL

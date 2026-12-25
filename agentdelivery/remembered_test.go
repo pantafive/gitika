@@ -294,6 +294,28 @@ func TestCatchUpIsTriedAgainUntilItSucceeds(t *testing.T) {
 	assert.Equal(t, []string{"missed"}, after.ids())
 }
 
+func TestCatchUpThatReadATopicGoesOnWithoutTheLongWait(t *testing.T) {
+	at := &clock{now: noon}
+	hub := agentdelivery.NewHub(at.read)
+	before := hub.Connect("claude-code", "session-1", func(watch.Event) {})
+	before.Watch(watched(rocket, "Rocket"))
+	before.Watch(watched(moon, "Moon"))
+	before.Close()
+	hub.Connect("claude-code", "session-1", func(watch.Event) {})
+	attempt := func(minute int, read ...watch.Topic) {
+		at.now = noon.Add(time.Duration(minute) * time.Minute)
+		gaps := hub.BeginCatchUps()
+		require.Len(t, gaps, 1, "minute %d", minute)
+		hub.FinishCatchUp(gaps[0], nil, read)
+	}
+
+	attempt(0)
+	attempt(1)
+	attempt(3)
+	attempt(7, rocket)
+	attempt(8, moon)
+}
+
 func TestGapStaysOpenWhenTheSessionLeavesDuringTheRead(t *testing.T) {
 	at := &clock{now: noon}
 	hub := agentdelivery.NewHub(at.read)

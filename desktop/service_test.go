@@ -431,6 +431,21 @@ func (r *fakeRefresher) Refresh(context.Context, string) (signin.Credential, err
 	return r.credential, r.err
 }
 
+type slowRefresher struct {
+	asked  chan struct{}
+	answer chan signin.Credential
+}
+
+func (r *slowRefresher) Refresh(ctx context.Context, _ string) (signin.Credential, error) {
+	close(r.asked)
+	select {
+	case credential := <-r.answer:
+		return credential, nil
+	case <-ctx.Done():
+		return signin.Credential{}, ctx.Err()
+	}
+}
+
 // The service sends alerts after it publishes the state that caused them, so a test waits for the alerts
 // themselves rather than for the state.
 type recordingNotifier struct {
@@ -568,7 +583,7 @@ type setup struct {
 	workProviders    map[forge.AccountID]*workProvider
 	byToken          map[string]*fakeProvider
 	newcomer         *fakeProvider
-	flows            map[forge.Kind]signin.DeviceFlow
+	flows            map[forge.Kind]signin.Flow
 	refreshers       map[forge.Kind]signin.Refresher
 	refused          bool
 	// rulesYAML, when set, is the rules file on disk before the service starts.
@@ -1419,7 +1434,7 @@ func signInSettled(state desktop.State) bool {
 func TestService_SignInForgesListsOnlyForgesWithAFlow(t *testing.T) {
 	h := newHarness(t, setup{
 		settings: settings.Default(),
-		flows:    map[forge.Kind]signin.DeviceFlow{forge.GitLab: newDeviceFlow("WDJB-MJHT")},
+		flows:    map[forge.Kind]signin.Flow{forge.GitLab: newDeviceFlow("WDJB-MJHT")},
 	})
 
 	h.start(t)
@@ -1439,7 +1454,7 @@ func TestService_StartSignInRefusesForgeWithoutFlow(t *testing.T) {
 
 func TestService_StartSignInShowsCodeAndOpensVerificationPage(t *testing.T) {
 	flow := newDeviceFlow("WDJB-MJHT")
-	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.DeviceFlow{forge.GitHub: flow}})
+	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.Flow{forge.GitHub: flow}})
 	h.start(t)
 
 	err := h.service.StartSignIn(forge.GitHub)
@@ -1462,7 +1477,7 @@ func TestService_ApprovedSignInAddsAccountAndClearsStatus(t *testing.T) {
 	h := newHarness(t, setup{
 		settings: settings.Default(),
 		newcomer: newcomer,
-		flows:    map[forge.Kind]signin.DeviceFlow{forge.GitHub: flow},
+		flows:    map[forge.Kind]signin.Flow{forge.GitHub: flow},
 	})
 	h.start(t)
 	require.NoError(t, h.service.StartSignIn(forge.GitHub))
@@ -1481,7 +1496,7 @@ func TestService_ApprovedSignInAddsAccountAndClearsStatus(t *testing.T) {
 
 func TestService_DeclinedSignInReportsError(t *testing.T) {
 	flow := newDeviceFlow("WDJB-MJHT")
-	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.DeviceFlow{forge.GitHub: flow}})
+	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.Flow{forge.GitHub: flow}})
 	h.start(t)
 	require.NoError(t, h.service.StartSignIn(forge.GitHub))
 
@@ -1501,7 +1516,7 @@ func TestService_DeclinedSignInReportsError(t *testing.T) {
 
 func TestService_CancelSignInStopsPollingAndClearsStatus(t *testing.T) {
 	flow := newDeviceFlow("WDJB-MJHT")
-	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.DeviceFlow{forge.GitHub: flow}})
+	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.Flow{forge.GitHub: flow}})
 	h.start(t)
 	require.NoError(t, h.service.StartSignIn(forge.GitHub))
 
@@ -1516,7 +1531,7 @@ func TestService_NewSignInCancelsPrevious(t *testing.T) {
 	second := newDeviceFlow("SECOND-CODE")
 	h := newHarness(t, setup{
 		settings: settings.Default(),
-		flows:    map[forge.Kind]signin.DeviceFlow{forge.GitHub: first, forge.GitLab: second},
+		flows:    map[forge.Kind]signin.Flow{forge.GitHub: first, forge.GitLab: second},
 	})
 	h.start(t)
 	require.NoError(t, h.service.StartSignIn(forge.GitHub))
@@ -1546,6 +1561,26 @@ func TestService_RefreshesExpiringCredentialBeforeFetch(t *testing.T) {
 	renewed.Source = signin.SourceBrowser
 	assert.Equal(t, []signin.Credential{renewed}, h.connections())
 	assert.Equal(t, renewed, h.tokens.stored()[janeOnGitLab.ID])
+}
+
+// GitLab drops the old tokens before it answers a refresh.
+func TestService_QuittingDuringARefreshKeepsTheNewCredential(t *testing.T) {
+	refresher := &slowRefresher{asked: make(chan struct{}), answer: make(chan signin.Credential, 1)}
+	h := newHarness(t, setup{
+		settings: withAccounts(janeOnGitLab),
+		credentials: map[forge.AccountID]signin.Credential{
+			janeOnGitLab.ID: {AccessToken: "stale", RefreshToken: "refresh", ExpiresAt: syncTime.Add(time.Minute)},
+		},
+		providers:  map[forge.AccountID]*fakeProvider{janeOnGitLab.ID: newProvider()},
+		refreshers: map[forge.Kind]signin.Refresher{forge.GitLab: refresher},
+	})
+	h.start(t)
+	<-refresher.asked
+
+	time.AfterFunc(50*time.Millisecond, func() { refresher.answer <- signin.Credential{AccessToken: "fresh", RefreshToken: "next"} })
+	h.stop()
+
+	assert.Equal(t, "fresh", h.tokens.stored()[janeOnGitLab.ID].AccessToken)
 }
 
 func TestService_LongLivedCredentialIsNotRefreshed(t *testing.T) {

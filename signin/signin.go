@@ -8,7 +8,7 @@ import (
 
 var (
 	ErrDenied  = errors.New("sign-in was declined in the browser")
-	ErrExpired = errors.New("sign-in code expired")
+	ErrExpired = errors.New("sign-in was not confirmed in time")
 )
 
 // Source says where a credential came from; a pasted personal access token has none.
@@ -28,16 +28,25 @@ type Credential struct {
 	Source       Source    `json:"source,omitempty"`
 }
 
+// Challenge is what the person has to confirm in the browser at VerificationURL: UserCode with a device flow, nothing
+// more where the forge sends the browser back to this computer.
 type Challenge struct {
 	DeviceCode      string
 	UserCode        string
 	VerificationURL string
 	ExpiresAt       time.Time
 	Interval        time.Duration
+	// Outcome is where a sign-in the browser brings back arrives.
+	Outcome <-chan Outcome
 }
 
-// DeviceFlow is the OAuth 2.0 device authorization grant (RFC 8628), which needs no client secret.
-type DeviceFlow interface {
+type Outcome struct {
+	Credential Credential
+	Err        error
+}
+
+// Flow is a sign-in in the browser. What Start holds open, such as a listener, closes when its ctx ends.
+type Flow interface {
 	Start(ctx context.Context) (Challenge, error)
 	Poll(ctx context.Context, challenge Challenge) (Credential, error)
 }

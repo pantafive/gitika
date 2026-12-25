@@ -48,7 +48,7 @@ func TestAgentWatch_WatcherIsKeptUntilTheTokenChanges(t *testing.T) {
 	assert.Equal(t, &stubWatcher{token: "gho-two"}, renewed)
 }
 
-func TestAccountsOnHost_MatchesWebHostOfGitHubAccounts(t *testing.T) {
+func TestAccountsOnHost_MatchesTheWebHost(t *testing.T) {
 	public := agentAccount{account: forge.Account{ID: "github:api.github.com:jane-doe", Forge: forge.GitHub, BaseURL: "https://api.github.com"}}
 	enterprise := agentAccount{account: forge.Account{ID: "github:github.example.com:jane-doe", Forge: forge.GitHub, BaseURL: "https://github.example.com/api/v3"}}
 	gitlab := agentAccount{account: forge.Account{ID: "gitlab:gitlab.com:jane-doe", Forge: forge.GitLab, BaseURL: "https://gitlab.com/api/v4"}}
@@ -59,13 +59,84 @@ func TestAccountsOnHost_MatchesWebHostOfGitHubAccounts(t *testing.T) {
 	}{
 		{"github.com", []agentAccount{public}},
 		{"github.example.com", []agentAccount{enterprise}},
-		{"gitlab.com", nil},
+		{"gitlab.com", []agentAccount{gitlab}},
+		{"example.com", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.host, func(t *testing.T) {
 			assert.Equal(t, tc.want, accountsOnHost(candidates, tc.host))
 		})
 	}
+}
+
+func TestAnAddressedSubscriptionPicksTheAccountItNames(t *testing.T) {
+	gitHub := agentAccount{account: forge.Account{ID: "github:api.github.com:jane-doe", Forge: forge.GitHub, Login: "jane-doe"}}
+	gitLab := agentAccount{account: forge.Account{ID: "gitlab:gitlab.com:jane-doe", Forge: forge.GitLab, Login: "jane-doe"}}
+	selfHosted := agentAccount{account: forge.Account{ID: "gitlab:gitlab.example.com:jane", Forge: forge.GitLab, Login: "jane"}}
+	cases := map[string]struct {
+		signedIn  []agentAccount
+		requested forge.AccountID
+		want      forge.AccountID
+		wantError string
+	}{
+		"the only account":                      {signedIn: []agentAccount{gitLab}, want: gitLab.account.ID},
+		"the only one on GitHub next to GitLab": {signedIn: []agentAccount{gitLab, selfHosted, gitHub}, want: gitHub.account.ID},
+		"a login on both":                       {signedIn: []agentAccount{gitLab, gitHub}, requested: "Jane-Doe", want: gitHub.account.ID},
+		"a login on GitLab only":                {signedIn: []agentAccount{gitHub, selfHosted}, requested: "jane", want: selfHosted.account.ID},
+		"an account ID":                         {signedIn: []agentAccount{gitHub, gitLab}, requested: gitLab.account.ID, want: gitLab.account.ID},
+		"two on GitLab":                         {signedIn: []agentAccount{gitLab, selfHosted}, wantError: "supply account"},
+		"a login nobody signed in with":         {signedIn: []agentAccount{gitHub}, requested: "richard-roe", wantError: "not signed in"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			connection := &agentConnection{watch: &agentWatch{accounts: func() []agentAccount { return tc.signedIn }}}
+
+			scope, err := connection.resolveAddressedScope(&watch.AddressedScope{Account: tc.requested})
+
+			if tc.wantError != "" {
+				assert.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, scope.Account)
+		})
+	}
+}
+
+type typedWatcher struct{ stubWatcher }
+
+func (typedWatcher) LookupTyped(_ context.Context, repository string, number int, topicType watch.TopicType) (watch.WatchedTopic, error) {
+	return watch.WatchedTopic{Topic: watch.Topic{Repository: repository, Number: number, Type: topicType}}, nil
+}
+
+func TestAWatcherThatNeedsTheTypeIsAskedWithIt(t *testing.T) {
+	location := watch.Location{Host: "gitlab.com", Repository: "octo-org/rocket", Number: 5, Type: watch.TopicIssue}
+
+	found, err := lookup(t.Context(), typedWatcher{}, location)
+
+	require.NoError(t, err)
+	assert.Equal(t, watch.TopicIssue, found.Type)
+}
+
+func TestAProjectOfAGitLabUnderAPathIsReadByItsOwnName(t *testing.T) {
+	account := forge.Account{ID: "gitlab:git.example.com:jane-doe", Forge: forge.GitLab, BaseURL: "https://git.example.com/gitlab/api/v4", Login: "jane-doe"}
+	agents := &agentWatch{
+		timeout: time.Second, watchers: map[forge.AccountID]tokenWatcher{},
+		accounts:   func() []agentAccount { return []agentAccount{{account: account}} },
+		newWatcher: func(forge.Account, string) watch.Watcher { return typedWatcher{} },
+	}
+	connection := &agentConnection{watch: agents}
+	const project = "https://git.example.com/gitlab/octo-org/rocket"
+
+	found, err := agents.resolve(t.Context(), project+"/-/merge_requests/5")
+	require.NoError(t, err)
+	repository, err := connection.resolveRepositoryScope(&watch.RepositoryScope{RepositoryURL: project})
+	require.NoError(t, err)
+	author, err := connection.resolveAuthorScope(&watch.AuthorScope{RepositoryURL: project, Author: "sam-lee"})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"octo-org/rocket", "octo-org/rocket", "octo-org/rocket"}, []string{found.Repository, repository.Repository, author.Repository})
+	assert.Equal(t, project, repository.RepositoryURL)
 }
 
 func TestAgentWatch_StatusOwnsNestedFailureSnapshots(t *testing.T) {
@@ -132,6 +203,7 @@ type pacedWatcher struct {
 	pollTakes  time.Duration
 	usage      watch.Usage
 	err        error
+	retryAt    time.Time
 	polledAt   []time.Duration
 }
 
@@ -145,7 +217,7 @@ func (w *pacedWatcher) Poll(ctx context.Context, topics []watch.Topic) (watch.Ca
 	case <-time.After(w.pollTakes):
 	}
 	if elapsed < w.limitedFor {
-		return watch.Catch{Usage: w.usage}, w.err
+		return watch.Catch{Usage: w.usage, RetryAt: w.retryAt}, w.err
 	}
 	return watch.Catch{Read: topics, Usage: ampleBudget}, nil
 }
@@ -201,6 +273,58 @@ func TestAgentWatch_OnlyALimitedAccountIsPolledLessOftenUntilItRecovers(t *testi
 			})
 		})
 	}
+}
+
+type renewableWatcher struct {
+	watch.Watcher
+	token string
+}
+
+func (w *renewableWatcher) Renew(token string) { w.token = token }
+
+func TestAgentWatch_AWatcherThatTakesANewTokenIsKept(t *testing.T) {
+	agents := &agentWatch{
+		watchers:   map[forge.AccountID]tokenWatcher{},
+		newWatcher: func(_ forge.Account, token string) watch.Watcher { return &renewableWatcher{token: token} },
+	}
+	account := forge.Account{ID: "jane-doe"}
+	first := agents.watcherFor(agentAccount{account: account, token: "one"})
+
+	renewed := agents.watcherFor(agentAccount{account: account, token: "two"})
+
+	assert.Same(t, first, renewed)
+	assert.Equal(t, "two", renewed.(*renewableWatcher).token)
+	assert.Same(t, first, agents.watcherFor(agentAccount{account: account, token: "two"}))
+}
+
+func TestAgentWatch_AnAccountWaitsForItsNewToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		watcher := &pacedWatcher{started: time.Now()}
+		renewedAt := time.Now().Add(25 * time.Second)
+		agents := newAgentWatch(Dependencies{
+			Now: time.Now, FetchTimeout: time.Minute, Logger: slog.New(slog.DiscardHandler),
+			Watcher: func(forge.Account, string) watch.Watcher { return watcher },
+		}, func() []agentAccount {
+			return []agentAccount{{account: forge.Account{ID: "jane-doe"}, isRenewing: time.Now().Before(renewedAt)}}
+		}, agentRules{}, func() {})
+		agents.hub.Connect("codex", "launch", func(watch.Event) {}).Watch(rocketTopic("jane-doe", 12))
+		go agents.run(t.Context())
+		time.Sleep(35 * time.Second)
+		synctest.Wait()
+
+		assert.Equal(t, []time.Duration{30 * time.Second}, watcher.polledAt)
+	})
+}
+
+func TestAgentWatch_AnAccountRestsUntilTheTimeItsForgeNames(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limited := &pacedWatcher{limitedFor: 45 * time.Second, retryAt: time.Now().Add(50 * time.Second)}
+		watchPaced(t, map[forge.AccountID]*pacedWatcher{"john-roe": limited})
+		time.Sleep(65 * time.Second)
+		synctest.Wait()
+
+		assert.Equal(t, []time.Duration{0, 50 * time.Second, 60 * time.Second}, limited.polledAt)
+	})
 }
 
 func TestAgentWatch_LimitedAccountIsPolledAtOnceForANewWatch(t *testing.T) {

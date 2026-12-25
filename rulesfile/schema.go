@@ -65,7 +65,7 @@ func RuleSchema() map[string]any {
 		"properties": map[string]any{
 			"people": map[string]any{"description": "People inbox placement and system alert, independent of agent delivery.", "type": "object", "additionalProperties": false, "required": []string{"outcome", "mark_read"}, "properties": map[string]any{
 				"outcome":   map[string]any{"type": "string", "enum": names(rules.PeopleOutcomes())},
-				"mark_read": map[string]any{"type": "boolean", "description": "Mark new matching arrivals read on the forge; historical read state is unchanged."},
+				"mark_read": map[string]any{"type": "boolean", "description": "Mark new matching arrivals read on GitHub; GitLab has no read state. Historical read state is unchanged."},
 			}},
 			"agents": map[string]any{"type": "string", "enum": names(rules.AgentDeliveries()), "description": "default stops matching and uses Settings; visible and hidden override the mode and pass through session filters; skip means no delivery or wake-up."},
 		},

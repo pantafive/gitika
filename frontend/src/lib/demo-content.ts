@@ -91,7 +91,7 @@ function capabilities(forge: Forge): Capabilities {
   return {
     hasReadState: isGitHub,
     hasHistory: true,
-    hasConversations: isGitHub,
+    hasConversations: true,
   };
 }
 

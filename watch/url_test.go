@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pantafive/gitika/forge"
 	"github.com/pantafive/gitika/watch"
 )
 
@@ -38,6 +39,18 @@ func TestParseURL(t *testing.T) {
 			raw:  "https://github.com/octo-org/rocket/issues/3#issuecomment-1",
 			want: watch.Location{"github.com", "octo-org/rocket", 3, watch.TopicIssue},
 		},
+		"gitlab merge request in nested groups": {
+			raw:  "https://gitlab.com/octo-org/launch/rocket/-/merge_requests/3/diffs#note_1",
+			want: watch.Location{"gitlab.com", "octo-org/launch/rocket", 3, watch.TopicPullRequest},
+		},
+		"gitlab issue": {
+			raw:  "https://gitlab.com/octo-org/rocket/-/issues/3",
+			want: watch.Location{"gitlab.com", "octo-org/rocket", 3, watch.TopicIssue},
+		},
+		"gitlab issue as a work item": {
+			raw:  "https://gitlab.com/octo-org/rocket/-/work_items/3",
+			want: watch.Location{"gitlab.com", "octo-org/rocket", 3, watch.TopicIssue},
+		},
 		"host and repository are lowercased": {
 			raw:  "https://GitHub.com/Octo-Org/Rocket/pull/12",
 			want: watch.Location{"github.com", "octo-org/rocket", 12, watch.TopicPullRequest},
@@ -58,16 +71,12 @@ func TestParseURLRejects(t *testing.T) {
 		raw     string
 		wantErr string
 	}{
-		"gitlab merge request": {
-			raw:     "https://gitlab.com/octo-group/sub/rocket/-/merge_requests/3",
-			wantErr: "GitLab merge requests and issues are not supported yet",
-		},
-		"gitlab issue": {
-			raw:     "https://gitlab.com/octo-group/rocket/-/issues/3",
-			wantErr: "GitLab merge requests and issues are not supported yet",
-		},
 		"commit": {
 			raw:     "https://github.com/octo-org/rocket/commit/a1a1a1a",
+			wantErr: "is not an issue or pull request URL",
+		},
+		"gitlab pipeline": {
+			raw:     "https://gitlab.com/octo-org/rocket/-/pipelines/3",
 			wantErr: "is not an issue or pull request URL",
 		},
 		"repository page": {
@@ -105,5 +114,24 @@ func TestParseURLRejects(t *testing.T) {
 
 			assert.ErrorContains(t, err, tt.wantErr)
 		})
+	}
+}
+
+func TestLocationNamesTheTopicOfItsForgeAlone(t *testing.T) {
+	at := func(account forge.AccountID, kind watch.TopicType, url string) watch.WatchedTopic {
+		return watch.WatchedTopic{Topic: watch.Topic{Account: account, Repository: "octo-org/rocket", Number: 5, Type: kind}, Details: watch.Details{URL: url}}
+	}
+	gitHub := at("github:api.github.com:jane-doe", watch.TopicPullRequest, "https://github.com/octo-org/rocket/pull/5")
+	gitLab := at("gitlab:git.example.com:jane-doe", watch.TopicPullRequest, "https://git.example.com/gitlab/octo-org/rocket/-/merge_requests/5")
+	for url, want := range map[string][2]bool{
+		"https://github.com/Octo-Org/rocket/issues/5":                        {true, false},
+		"https://git.example.com/gitlab/octo-org/rocket/-/merge_requests/5":  {false, true},
+		"https://git.example.com/gitlab/octo-org/rocket/-/issues/5":          {false, false},
+		"https://git.example.com/gitlab/octo-org/rocket/-/merge_requests/6":  {false, false},
+		"https://git.example.com/gitlab/octo-org/booster/-/merge_requests/5": {false, false},
+	} {
+		location, err := watch.ParseURL(url)
+		require.NoError(t, err)
+		assert.Equal(t, want, [2]bool{location.Names(gitHub), location.Names(gitLab)}, url)
 	}
 }

@@ -23,12 +23,12 @@ func authorToolRegistrations() []toolRegistration {
 		{
 			toolDefinition: toolDefinition{
 				Name:        toolWatchAuthor,
-				Description: "Subscribe this session to current and future observed GitHub PRs by an author in one repository, including drafts/reopened PRs. Returns subscription ID and initializing/active/degraded status; registration alone is not a complete snapshot. Requires an unambiguous signed-in account. Gitika supplies facts only and launches no agents or approval work.",
+				Description: "Subscribe this session to current and future observed GitHub PRs or GitLab merge requests by an author in one repository, including drafts/reopened PRs. Returns subscription ID and initializing/active/degraded status; registration alone is not a complete snapshot. Requires an unambiguous signed-in account. Gitika supplies facts only and launches no agents or approval work.",
 				InputSchema: toolInputSchema{
 					Type: "object",
 					Properties: map[string]any{
 						"repository_url": map[string]any{"type": "string", "description": "Repository URL, e.g. https://github.com/octo-org/rocket"},
-						"author":         map[string]any{"type": "string", "description": "GitHub login, without @"},
+						"author":         map[string]any{"type": "string", "description": "Login, without @"},
 						"account":        map[string]any{"type": "string", "description": "Signed-in Gitika account ID; required when the repository host has multiple accounts"},
 					},
 					Required: []string{"repository_url", "author"},
@@ -41,7 +41,7 @@ func authorToolRegistrations() []toolRegistration {
 		{
 			toolDefinition: toolDefinition{
 				Name:        toolPullAuthorSnapshot,
-				Description: "Request reconciliation and return this session's author subscription status and immutable complete generation, or initializing/scanning/degraded status with the clearly stale last good generation. Solicited repository facts are independent of delivery filters; no suppressed event is replayed or acknowledged. Every page of the author's open PRs and every review page must succeed. While GitHub's listing of those PRs stays unchanged, a scan keeps the facts it has, read at most ten minutes ago (observedAt), so a move of a base branch alone can show that late. Limits: 200 open PRs plus at most 50 newest terminal facts, 2000 reviews in total (older terminal facts retire first; terminalPruned reports retirement), 1000 GraphQL requests per scan, 16 active scopes and 32 recent status records/session; exceeding a limit is degraded, never complete truncated coverage. Polls can miss transitions between scans; snapshots are local observation intervals, not atomic GitHub transactions. Review states/commit OIDs are facts, never approval decisions.",
+				Description: "Request reconciliation and return this session's author subscription status and immutable complete generation, or initializing/scanning/degraded status with the clearly stale last good generation. Solicited repository facts are independent of delivery filters; no suppressed event is replayed or acknowledged. Every page of the author's open PRs and every review page must succeed. While GitHub's listing of those PRs stays unchanged, a scan keeps the facts it has, read at most ten minutes ago (observedAt), so a move of a base branch alone can show that late. GitLab ties no review to a commit, so commitOid is empty there, and only approvals and requests for changes among the last 100 notes of activity count as reviews. Limits: 200 open PRs plus at most 50 newest terminal facts, 2000 reviews in total (older terminal facts retire first; terminalPruned reports retirement), 1000 GraphQL requests per scan, 16 active scopes and 32 recent status records/session; exceeding a limit is degraded, never complete truncated coverage. Polls can miss transitions between scans; snapshots are local observation intervals, not atomic GitHub transactions. Review states/commit OIDs are facts, never approval decisions.",
 				InputSchema: idSchema,
 			},
 			handle: func(s *server, ctx context.Context, arguments json.RawMessage) toolResult {

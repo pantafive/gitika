@@ -214,7 +214,7 @@ func TestAutomaticUpdateWaitsForASignIn(t *testing.T) {
 	updates := newFakeUpdater()
 	h := newHarness(t, setup{
 		settings: automatic(""), updates: updates,
-		flows: map[forge.Kind]signin.DeviceFlow{forge.GitHub: newDeviceFlow("WDJB-MJHT")},
+		flows: map[forge.Kind]signin.Flow{forge.GitHub: newDeviceFlow("WDJB-MJHT")},
 	})
 	h.start(t)
 	require.NoError(t, h.service.StartSignIn(forge.GitHub))

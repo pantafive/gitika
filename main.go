@@ -45,7 +45,7 @@ const (
 	fetchTimeout = 45 * time.Second
 	// OAuth application client IDs for browser sign-in; an empty ID leaves that forge on the token form.
 	gitHubClientID  = "Ov23liiQ6sCNgwFLMW5h"
-	gitLabClientID  = ""
+	gitLabClientID  = "999cbbf9f21c2d35d3f9403b3358ac008626db93539b09c5af80eaf194ea1cea"
 	agentSocketName = "agent.sock"
 	// Editors save in several filesystem steps; one reload after they settle is enough.
 	rulesDebounce         = 250 * time.Millisecond
@@ -198,6 +198,9 @@ func main() {
 		AgentSocket:            agentSocket,
 		AgentSessionsDirectory: sessionsDirectory,
 		Watcher: func(account forge.Account, token string) watch.Watcher {
+			if account.Forge == forge.GitLab {
+				return gitlab.NewWatcher(account, token, httpClient)
+			}
 			return github.NewWatcher(account, token, httpClient)
 		},
 		HourlyLimit: github.GraphQLHourlyLimit,
@@ -250,14 +253,14 @@ func connector(httpClient *http.Client, logger *slog.Logger) func(forge.Account,
 	}
 }
 
-func signInMethods(httpClient *http.Client) (map[forge.Kind]signin.DeviceFlow, map[forge.Kind]signin.Refresher) {
-	flows := map[forge.Kind]signin.DeviceFlow{}
+func signInMethods(httpClient *http.Client) (map[forge.Kind]signin.Flow, map[forge.Kind]signin.Refresher) {
+	flows := map[forge.Kind]signin.Flow{}
 	refreshers := map[forge.Kind]signin.Refresher{}
 	if gitHubClientID != "" {
 		flows[forge.GitHub] = github.NewDeviceFlow(forge.GitHub.PublicAPI(), gitHubClientID, httpClient)
 	}
 	if gitLabClientID != "" {
-		flow := gitlab.NewDeviceFlow(forge.GitLab.PublicAPI(), gitLabClientID, httpClient, time.Now)
+		flow := gitlab.NewBrowserSignIn(forge.GitLab.PublicAPI(), gitLabClientID, httpClient, time.Now, desktop.SignInPage)
 		flows[forge.GitLab] = flow
 		refreshers[forge.GitLab] = flow
 	}

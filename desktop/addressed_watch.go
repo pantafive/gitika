@@ -39,8 +39,8 @@ func (c *agentConnection) addressedRequest(request agentwire.Request) agentwire.
 	return response
 }
 
-// resolveAddressedScope names the signed-in GitHub account whose inbox the subscription reads: the one asked for, by
-// its Gitika ID or its login, or the only GitHub account.
+// resolveAddressedScope names the signed-in account whose inbox the subscription reads: the one asked for, by its Gitika
+// ID or its login, or the only one. A GitHub account goes before the GitLab ones that fit as well.
 func (c *agentConnection) resolveAddressedScope(scope *watch.AddressedScope) (watch.AddressedScope, error) {
 	if scope == nil {
 		return watch.AddressedScope{}, errors.New("addressed scope is required")
@@ -49,41 +49,37 @@ func (c *agentConnection) resolveAddressedScope(scope *watch.AddressedScope) (wa
 	if err != nil {
 		return watch.AddressedScope{}, err
 	}
-	var candidates []forge.Account
-	for _, candidate := range c.watch.accounts() {
-		if candidate.account.Forge == forge.GitHub {
-			candidates = append(candidates, candidate.account)
-		}
-	}
 	requested := strings.TrimSpace(string(scope.Account))
-	if requested != "" {
-		for _, candidate := range candidates {
-			if string(candidate.ID) == requested || strings.EqualFold(candidate.Login, requested) {
-				return watch.AddressedScope{Account: candidate.ID, Owner: owner}, nil
-			}
+	fitting := map[forge.Kind][]forge.AccountID{}
+	for _, candidate := range c.watch.accounts() {
+		account := candidate.account
+		if requested == "" || string(account.ID) == requested || strings.EqualFold(account.Login, requested) {
+			fitting[account.Forge] = append(fitting[account.Forge], account.ID)
 		}
-		return watch.AddressedScope{}, errors.New("account " + requested + " is not a signed-in GitHub account")
 	}
-	if len(candidates) != 1 {
-		return watch.AddressedScope{}, errors.New("more than one GitHub account is signed in, or none; supply account")
+	candidates := fitting[forge.GitHub]
+	if len(candidates) == 0 {
+		candidates = fitting[forge.GitLab]
 	}
-	return watch.AddressedScope{Account: candidates[0].ID, Owner: owner}, nil
+	switch {
+	case len(candidates) == 0 && requested != "":
+		return watch.AddressedScope{}, errors.New("account " + requested + " is not signed in")
+	case len(candidates) == 0:
+		return watch.AddressedScope{}, errors.New("no account is signed in")
+	case len(candidates) > 1 && requested == "":
+		return watch.AddressedScope{}, errors.New("more than one account is signed in; supply account")
+	}
+	return watch.AddressedScope{Owner: owner}.On(candidates[0])
 }
 
 // publishMentions hands a polled account's stored inbox to the sessions subscribed to what is addressed to it.
 func (w *agentWatch) publishMentions(account forge.Account, notifications []inbox.Notification) {
-	if account.Forge != forge.GitHub {
-		return
-	}
 	w.hub.PublishMentions(account.ID, account.Login, notifications)
 }
 
 // publishRequests hands the review requests and assignments of a fetched Needs you, read at a time, to the sessions
 // subscribed to what is addressed to the account.
 func (w *agentWatch) publishRequests(account forge.Account, work []attention.Work, at time.Time) {
-	if account.Forge != forge.GitHub {
-		return
-	}
 	var requests []watch.AddressedRequest
 	for _, item := range work {
 		if item.Subject != inbox.SubjectPullRequest && item.Subject != inbox.SubjectIssue {
@@ -91,7 +87,7 @@ func (w *agentWatch) publishRequests(account forge.Account, work []attention.Wor
 		}
 		request := watch.AddressedRequest{
 			Repository: item.Repository, Subject: item.Subject, Number: item.Number,
-			Title: item.Title, URL: item.URL, Author: forge.Actor{Login: item.Author},
+			Title: item.Title, URL: item.URL, Author: forge.Actor{Login: item.Author}, Confidential: item.Confidential,
 		}
 		if item.Review == inbox.Present && item.Subject == inbox.SubjectPullRequest {
 			request.Kind = watch.KindReviewRequested

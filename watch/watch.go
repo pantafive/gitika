@@ -30,12 +30,26 @@ type Topic struct {
 	Type       TopicType       `json:"type"`
 }
 
-// The type stays out: event ids start with this string and must not change.
+// Event ids start with this string and must not change. GitHub numbers issues and pull requests together, so the type
+// stays out; GitLab numbers them apart and writes a merge request as !12.
 func (t Topic) String() string {
+	if t.Type == TopicPullRequest && t.Account.Forge() == forge.GitLab {
+		return fmt.Sprintf("%s!%d", t.Repository, t.Number)
+	}
 	return fmt.Sprintf("%s#%d", t.Repository, t.Number)
 }
 
+// Answers tells whether the topic is the one of a type that its number names: on GitHub a number names one topic,
+// whatever type the URL says.
+func (t Topic) Answers(topicType TopicType) bool {
+	return t.Type == topicType || t.Account.Forge() != forge.GitLab
+}
+
 type Kind = inbox.Kind
+
+// ConfidentialMark ends the summary of an event of a confidential issue or an internal note, whose text must not be
+// repeated in public.
+const ConfidentialMark = " (confidential, visible to project members only)"
 
 const (
 	KindComment         = inbox.KindComment
@@ -141,6 +155,8 @@ type Reference struct {
 	Number     int    `json:"number"`
 	Title      string `json:"title"`
 	URL        string `json:"url"`
+	// Confidential is true for a confidential issue on GitLab.
+	Confidential bool `json:"confidential,omitempty"`
 }
 
 func (r Reference) String() string {
@@ -151,6 +167,8 @@ type Details struct {
 	Title string `json:"title"`
 	URL   string `json:"url"`
 	State string `json:"state"`
+	// Confidential is true for a confidential issue on GitLab.
+	Confidential bool `json:"confidential,omitempty"`
 	// ClosingIssues are the issues a pull request closes when merged.
 	ClosingIssues []Reference `json:"closingIssues,omitempty"`
 }
@@ -185,10 +203,23 @@ type Watcher interface {
 	Since(ctx context.Context, topics []Topic, since time.Time) (Catch, error)
 }
 
+// Renewable is a Watcher that keeps its snapshots when the account gets a new token, as a browser sign-in does every few
+// hours.
+type Renewable interface {
+	Renew(token string)
+}
+
+// TypedLookup is a Watcher of a forge where a number names a topic only together with its type.
+type TypedLookup interface {
+	LookupTyped(ctx context.Context, repository string, number int, topicType TopicType) (WatchedTopic, error)
+}
+
 // Catch is what a read found: the events, the topics it is done with, and what the reads cost. A topic the forge
 // refuses counts as done, since reading again will not help; one whose read failed does not.
 type Catch struct {
 	Events []Event
 	Read   []Topic
 	Usage  Usage
+	// RetryAt is when the forge's rate limit lets the next read go; zero or past for at once.
+	RetryAt time.Time
 }

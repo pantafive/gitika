@@ -1,14 +1,11 @@
 package gitlab
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -24,10 +21,25 @@ const workBatchSize = 5
 const workFields = `iid title webUrl state closedAt updatedAt author {username}
 assignees(first:20) {nodes {username} pageInfo {hasNextPage}}`
 
+const issueFields = workFields + ` confidential`
+
 const changeFields = workFields + `
-draft conflicts mergedAt
+draft conflicts mergeStatusEnum mergedAt
 reviewers(first:20) {nodes {username mergeRequestInteraction {reviewState}} pageInfo {hasNextPage}}
 headPipeline {status updatedAt finishedAt}`
+
+var checksByPipeline = map[string]inbox.Checks{
+	"SUCCESS": inbox.ChecksPassing,
+	"FAILED":  inbox.ChecksFailing,
+}
+
+// mergeStatus tells whether GitLab has looked for merge conflicts. DetailedMergeStatus would name a conflict that a push
+// has just resolved.
+type mergeStatus string
+
+func (s mergeStatus) isUnknown() bool {
+	return s == "UNCHECKED" || s == "CHECKING" || s == "CANNOT_BE_MERGED_RECHECK"
+}
 
 type workUser struct {
 	Username                string
@@ -63,6 +75,8 @@ type workPayload struct {
 	Author                    workUser
 	Assignees, Reviewers      *workUsers
 	Draft, Conflicts          bool
+	MergeStatusEnum           mergeStatus
+	Confidential              bool
 	HeadPipeline              *struct {
 		Status                string
 		UpdatedAt, FinishedAt time.Time
@@ -71,32 +85,29 @@ type workPayload struct {
 
 func (p workPayload) work(ref inbox.SubjectRef, login string) (attention.Work, error) {
 	iid, err := strconv.Atoi(p.IID)
-	state := strings.ToLower(p.State)
-	if err != nil || iid != ref.Number || p.WebURL == "" ||
-		(state != "opened" && state != "open" && state != "closed" && state != "merged") {
+	state := threadState(strings.ToLower(p.State))
+	if err != nil || iid != ref.Number || p.WebURL == "" || (state != "open" && state != "closed" && state != "merged") {
 		return attention.Work{}, fmt.Errorf("gitlab returned incomplete work details for %s %d", ref.Repository, ref.Number)
 	}
 	work := attention.Work{
 		SubjectRef: ref, Title: p.Title, URL: p.WebURL, Author: p.Author.Username, UpdatedAt: p.UpdatedAt,
 		SubjectState: inbox.SubjectState{
-			Closed: state == "closed" || state == "merged", ClosedAt: cmp.Or(p.MergedAt, p.ClosedAt),
+			Closed: state != "open", ClosedAt: cmp.Or(p.MergedAt, p.ClosedAt),
 			Assigned: p.Assignees.relation(login),
 		},
-		Draft: p.Draft, Conflicts: inbox.Absent,
+		Draft: p.Draft, Conflicts: inbox.Absent, Confidential: p.Confidential,
 	}
-	if p.Conflicts {
+	switch {
+	case p.Conflicts:
 		work.Conflicts = inbox.Present
+	case !work.Closed && p.MergeStatusEnum.isUnknown():
+		work.Conflicts = inbox.Unknown
 	}
 	if p.Reviewers != nil {
 		p.Reviewers.applyReviews(&work, login)
 	}
 	if pipeline := p.HeadPipeline; pipeline != nil {
-		switch pipeline.Status {
-		case "SUCCESS":
-			work.Checks = inbox.ChecksPassing
-		case "FAILED":
-			work.Checks = inbox.ChecksFailing
-		}
+		work.Checks = checksByPipeline[pipeline.Status]
 		work.ChecksAt = cmp.Or(pipeline.FinishedAt, pipeline.UpdatedAt)
 		work.ChecksURL = p.WebURL + "/pipelines"
 	}
@@ -143,9 +154,26 @@ func (c *Client) Work(ctx context.Context) ([]attention.Work, error) {
 		if len(items) != len(batch) {
 			return nil, errors.New("some discovered gitlab work is inaccessible")
 		}
-		result = append(result, slices.Collect(maps.Values(items))...)
+		for ref, item := range items {
+			isOwn := strings.EqualFold(item.Author, c.account.Login) || item.Assigned == inbox.Present
+			if isOwn && item.Conflicts == inbox.Unknown {
+				// A failed check leaves the conflict unknown until the next refresh asks again.
+				_ = c.checkMerge(ctx, ref.Repository, ref.Number)
+			}
+			result = append(result, item)
+		}
 	}
 	return result, nil
+}
+
+// checkMerge has GitLab look for merge conflicts, which it does only when somebody opens the merge request, here or in
+// its REST API. A later read has the result.
+func (c *Client) checkMerge(ctx context.Context, repository string, number int) error {
+	path := fmt.Sprintf("/projects/%s/merge_requests/%d", url.PathEscape(repository), number)
+	if _, err := c.getJSON(ctx, path, nil, &struct{}{}); err != nil {
+		return fmt.Errorf("asking whether %s!%d can be merged: %w", repository, number, err)
+	}
+	return nil
 }
 
 func (c *Client) SubjectStates(ctx context.Context, refs []inbox.SubjectRef) (map[inbox.SubjectRef]inbox.SubjectState, error) {
@@ -213,7 +241,7 @@ func (c *Client) workRefs(ctx context.Context) ([]inbox.SubjectRef, error) {
 		{"/merge_requests", inbox.SubjectPullRequest, url.Values{"scope": {"all"}, "reviewer_username": {c.account.Login}}},
 		{"/issues", inbox.SubjectIssue, url.Values{"scope": {"assigned_to_me"}}},
 	}
-	install, err := url.Parse(strings.TrimSuffix(strings.TrimRight(c.account.BaseURL, "/"), "/api/v4"))
+	install, err := url.Parse(c.webURL())
 	if err != nil {
 		return nil, err
 	}
@@ -293,41 +321,20 @@ func (c *Client) readWork(ctx context.Context, refs []inbox.SubjectRef) (map[inb
 		variables[fmt.Sprintf("p%d", i)] = ref.Repository
 		variables[fmt.Sprintf("n%d", i)] = strconv.Itoa(ref.Number)
 		declarations = append(declarations, fmt.Sprintf("$p%d:ID!,$n%d:String!", i, i))
-		field, selection := "issue", workFields
+		field, selection := "issue", issueFields
 		if ref.Subject == inbox.SubjectPullRequest {
 			field, selection = "mergeRequest", changeFields
 		}
 		fmt.Fprintf(&fields, "p%d:project(fullPath:$p%d){target:%s(iid:$n%d){%s}}\n", i, i, field, i, selection)
 	}
 	query := "query(" + strings.Join(declarations, ",") + "){" + fields.String() + "}"
-	body, err := json.Marshal(map[string]any{"query": query, "variables": variables})
-	if err != nil {
-		return nil, err
-	}
-	endpoint := strings.TrimSuffix(strings.TrimRight(c.account.BaseURL, "/"), "/api/v4") + "/api/graphql"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	var response struct {
-		Data   map[string]*struct{ Target *workPayload }
-		Errors []struct{ Message string }
-	}
-	if err := c.doRequest(req, func(resp *http.Response) error {
-		return json.NewDecoder(resp.Body).Decode(&response)
-	}); err != nil {
+	data := map[string]*struct{ Target *workPayload }{}
+	if err := c.graphQL(ctx, query, variables, &data); err != nil {
 		return nil, fmt.Errorf("reading gitlab work: %w", err)
-	}
-	if len(response.Errors) > 0 {
-		return nil, fmt.Errorf("gitlab work: %s", response.Errors[0].Message)
-	}
-	if response.Data == nil {
-		return nil, errors.New("gitlab work returned no data")
 	}
 	result := make(map[inbox.SubjectRef]attention.Work, len(refs))
 	for i, ref := range refs {
-		payload := response.Data[fmt.Sprintf("p%d", i)]
+		payload := data[fmt.Sprintf("p%d", i)]
 		if payload == nil || payload.Target == nil {
 			continue
 		}

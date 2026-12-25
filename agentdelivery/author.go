@@ -325,7 +325,7 @@ func (a *authorState) finish(completion authorCompletion) []watch.Event {
 	a.Status = "active"
 	a.Stale = false
 	a.Error = ""
-	a.RetryAt = time.Time{}
+	a.RetryAt = read.RetryAt
 	a.failures = 0
 	return events
 }
