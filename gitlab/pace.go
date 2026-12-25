@@ -23,8 +23,8 @@ type pace struct {
 	restUntil    time.Time
 }
 
-// observe takes the server's clock, clockLead ahead of this computer's, since a limit is reset by it.
-func (p *pace) observe(resp *http.Response, clockLead time.Duration) {
+// observe takes the time by the server's clock, since a limit is reset by it.
+func (p *pace) observe(resp *http.Response, serverNow time.Time) {
 	number := func(name string) int64 {
 		value, err := strconv.ParseInt(resp.Header.Get(name), 10, 64)
 		if err != nil {
@@ -45,7 +45,7 @@ func (p *pace) observe(resp *http.Response, clockLead time.Duration) {
 	}
 	p.isLimited = number("RateLimit-Limit") > 0
 	if number("RateLimit-Remaining")*2 < number("RateLimit-Limit") {
-		p.restUntil = time.Unix(number("RateLimit-Reset"), 0).Add(-clockLead)
+		p.restUntil = time.Now().Add(time.Unix(number("RateLimit-Reset"), 0).Sub(serverNow))
 	}
 }
 

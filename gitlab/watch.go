@@ -312,12 +312,13 @@ func (w *Watcher) Poll(ctx context.Context, topics []watch.Topic) (watch.Catch, 
 	})
 }
 
-// Since reports what the topics date after since. A merge conflict carries no date, so it goes unreported.
+// Since reports what happened on the topics after since, a moment of this computer's clock. A merge conflict carries no
+// date, so it goes unreported.
 func (w *Watcher) Since(ctx context.Context, topics []watch.Topic, since time.Time) (watch.Catch, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.read(ctx, topics, func(topic watch.Topic, head topicHead) ([]watch.Event, error) {
-		events, next, err := w.changes(ctx, topic, head, topicSnapshot{head: head, since: since})
+		events, next, err := w.changes(ctx, topic, head, topicSnapshot{head: head, since: w.client.serverTime(since)})
 		if _, known := w.snapshots[topic]; err == nil && !known {
 			w.snapshots[topic] = next
 		}

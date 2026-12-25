@@ -41,6 +41,8 @@ type watchForge struct {
 	mergeChecks     int
 	refusesNotes    bool
 	origin          string
+	// behind is how far the server's clock is behind.
+	behind time.Duration
 }
 
 func newWatchForge(t *testing.T) (*watchForge, *gitlab.Watcher) {
@@ -52,6 +54,7 @@ func newWatchForgeUnder(t *testing.T, install string) (*watchForge, *gitlab.Watc
 	t.Helper()
 	fake := &watchForge{head: headJSON("mergeRequestHead", 0, nil), issueHead: headJSON("issueHead", 0, nil)}
 	server := httptest.NewServer(http.StripPrefix(install, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Date", time.Now().Add(-fake.behind).UTC().Format(http.TimeFormat))
 		if r.Header.Get("Authorization") != "Bearer "+testToken {
 			http.Error(w, `{"message":"401 Unauthorized"}`, http.StatusUnauthorized)
 			return
@@ -482,6 +485,25 @@ func TestSinceReportsWhatIsDatedAfterTheMoment(t *testing.T) {
 	assert.Equal(t, []told{passed, comment}, after(5))
 	assert.Equal(t, []told{comment}, after(8))
 	assert.Empty(t, poll(t, watcher, valveMR), "what Since reported is not reported again")
+}
+
+func TestSinceTakesTheMomentByTheServersClock(t *testing.T) {
+	fake, watcher := newWatchForge(t)
+	fake.behind = 5 * time.Minute
+	left := time.Now()
+	comment := func(id string, after time.Duration) string {
+		return watchedNote(id, "sam-lee", "comment", changes{"createdAt": left.Add(after - fake.behind).UTC().Format(time.RFC3339Nano)})
+	}
+	fake.notes = []string{comment("1", -time.Minute), comment("2", time.Minute)}
+
+	catch, err := watcher.Since(t.Context(), []watch.Topic{valveMR}, left)
+
+	require.NoError(t, err)
+	require.Len(t, catch.Events, 1)
+	assert.Equal(t, "octo-org/launch/rocket!5:gid://gitlab/Note/2", catch.Events[0].ID)
+	fake.head = headJSON("mergeRequestHead", 10, nil)
+	fake.notes = append(fake.notes, comment("3", 2*time.Minute))
+	assert.Len(t, poll(t, watcher, valveMR), 1, "what comes after the return is reported too")
 }
 
 func TestSinceNamesAnEventAsThePollThatReportedIt(t *testing.T) {

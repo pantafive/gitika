@@ -216,6 +216,12 @@ func everyPage[T any](ctx context.Context, c *Client, path string, query url.Val
 	return all, nil
 }
 
+// serverTime is a moment of this computer's clock by the server's, known from the first answer on. Whatever the server
+// dates is to be compared with it.
+func (c *Client) serverTime(moment time.Time) time.Time {
+	return moment.Add(time.Duration(c.clockLead.Load()))
+}
+
 // webURL is where people open the server, with the path GitLab may be installed under.
 func (c *Client) webURL() string {
 	return strings.TrimSuffix(strings.TrimRight(c.account.BaseURL, "/"), "/api/v4")
@@ -251,7 +257,7 @@ func (c *Client) doRequest(req *http.Request, read func(*http.Response) error) (
 	if at, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
 		c.clockLead.Store(int64(time.Until(at)))
 	}
-	c.pace.observe(resp, time.Duration(c.clockLead.Load()))
+	c.pace.observe(resp, c.serverTime(time.Now()))
 	if resp.StatusCode == http.StatusUnauthorized {
 		return fmt.Errorf("gitlab: %s %s: %w", req.Method, req.URL.Path, forge.ErrUnauthorized)
 	}

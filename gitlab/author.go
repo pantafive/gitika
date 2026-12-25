@@ -159,8 +159,7 @@ func (s *authorScan) find(ctx context.Context, openedSince time.Time) error {
 	if openedSince.IsZero() {
 		return nil
 	}
-	openedSince = openedSince.Add(time.Duration(s.client.clockLead.Load()))
-	return s.list(ctx, fmt.Sprintf("%s, createdAfter: %q", author, openedSince.UTC().Format(time.RFC3339)), watch.AuthorTerminalLimit)
+	return s.list(ctx, fmt.Sprintf("%s, createdAfter: %q", author, s.client.serverTime(openedSince).UTC().Format(time.RFC3339)), watch.AuthorTerminalLimit)
 }
 
 // list adds the newest merge requests of the project a filter lets through and the scan has not found yet, limit of them
