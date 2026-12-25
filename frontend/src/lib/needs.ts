@@ -1,5 +1,5 @@
 // Only type imports: tests run this file under plain Node, which cannot load the generated bindings' enums.
-import type { AccountStatus, OpenThread, Subject, WorkItem, WorkReason } from "./api";
+import type { AccountStatus, Forge, OpenThread, Subject, WorkItem, WorkReason } from "./api";
 
 // Mirrors attention.WorkReason.IsActionable: these reasons wait on others.
 const waitingReasons: ReadonlySet<string> = new Set(["assigned", "awaitingReview"]);
@@ -14,10 +14,14 @@ const canBeHeld = (reason: WorkReason) =>
 // A CI run's number means nothing to a person, so its card is named by its workflow and branch, as the Go banner does.
 export const isRun = (item: Pick<WorkItem, "subject">) => item.subject === ("ci" as Subject);
 
-export const workReference = (item: WorkItem, sigil: string) =>
+// GitLab writes merge request references as !12.
+export const numberReference = (subject: Subject, number: number, forge: Forge) =>
+  `${forge === ("gitlab" as Forge) && subject === pullRequest ? "!" : "#"}${number}`;
+
+export const workReference = (item: WorkItem, forge: Forge) =>
   isRun(item)
     ? `${item.repository} · ${item.workflow ?? ""} · ${item.branch ?? ""}`
-    : `${item.repository}${sigil}${item.number}`;
+    : `${item.repository}${numberReference(item.subject, item.number, forge)}`;
 
 // Mirrors attention.WorkItem.IsYourTurn: an actionable reason no agent holds.
 export const isYourTurn = (item: WorkItem) =>

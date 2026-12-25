@@ -1,5 +1,6 @@
 import { EventKind, Forge, type Notification, Reason, Subject } from "./api";
 import { type Key, t } from "./i18n";
+import { numberReference } from "./needs";
 import { reasons } from "./vocabulary";
 
 const verbs: Partial<Record<EventKind, Key>> = {
@@ -42,13 +43,11 @@ export function activityOf(notification: Notification, forge: Forge): string {
   if (!verb || !noun || !notification.number) {
     return reasonOf(notification);
   }
-  // GitLab writes merge request references as !12.
-  const sigil = noun === "activity.noun.mr" ? "!" : "#";
   const phrase = t("activity.phrase", {
     verb: t(verb),
     owner: notification.reason === Reason.ReasonAuthor ? t("activity.owner") : "",
     noun: t(noun),
-    reference: `${sigil}${notification.number}`,
+    reference: numberReference(notification.subject, notification.number, forge),
   });
   return telling.has(notification.reason)
     ? t("activity.reason", { phrase, reason: t(reasons[notification.reason]) })

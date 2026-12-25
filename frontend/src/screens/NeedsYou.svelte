@@ -23,7 +23,6 @@
     AgentFailure,
     type AgentProblem,
     type Discussion,
-    Forge,
     Subject,
     type WorkItem,
     WorkReason,
@@ -35,6 +34,7 @@
     isUnread,
     needsOf,
     needsSignIn,
+    numberReference,
     staleSince,
     type Waiting,
     workReference,
@@ -86,10 +86,6 @@
         entries: entries.filter((entry) => entry.account === status.account.id),
       }))
       .filter((group) => group.entries.length > 0);
-  }
-
-  function sigilOf(status: AccountStatus, subject: Subject) {
-    return subject !== Subject.SubjectIssue && status.account.forge === Forge.GitLab ? "!" : "#";
   }
 
   async function attempt(operation: Promise<void>, success = "") {
@@ -154,7 +150,7 @@
       {/if}
     </div>
     <div class="details">
-      {@render reference(workReference(item, sigilOf(status, item.subject)), item.updatedAt)}
+      {@render reference(workReference(item, status.account.forge), item.updatedAt)}
       {@render titleLink(item.title, item.url)}
       <div class="reasons">
         {#each item.reasons as reason (reason)}
@@ -209,7 +205,9 @@
                 onconfirm={() =>
                   void attempt(
                     store.approve(item.account, item.repository, item.number),
-                    t("work.approved", { number: item.number }),
+                    t("work.approved", {
+                      reference: numberReference(item.subject, item.number, status.account.forge),
+                    }),
                   )}
               />
             {/if}
@@ -229,7 +227,9 @@
                       workflow: item.workflow ?? "",
                       branch: item.branch ?? "",
                     })
-                  : t("work.skipped", { number: item.number }),
+                  : t("work.skipped", {
+                      reference: numberReference(item.subject, item.number, status.account.forge),
+                    }),
               )}
           >
             <Archive size={16} />
@@ -273,10 +273,7 @@
       {/if}
     </div>
     <div class="details">
-      {@render reference(
-        `${item.repository}${sigilOf(status, item.subject)}${item.number}`,
-        item.updatedAt,
-      )}
+      {@render reference(workReference(item, status.account.forge), item.updatedAt)}
       {@render titleLink(item.title, item.url)}
       {#if item.reasons.length > 0}
         <div class="reasons">
