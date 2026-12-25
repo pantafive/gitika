@@ -11,7 +11,7 @@ if command -v dnf >/dev/null; then
   kind=rpm
 else
   export DEBIAN_FRONTEND=noninteractive
-  add() { apt-get install -y -qq "$@" >/dev/null 2>&1; }
+  add() { apt-get install -y -qq "$@" >/dev/null; }
   remove() { apt-get remove -y -qq gitika >/dev/null; }
   apt-get update -qq && add $tools imagemagick xvfb
   kind=deb
