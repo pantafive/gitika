@@ -2,6 +2,8 @@ package github_test
 
 import (
 	"context"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -137,6 +139,88 @@ func TestSinceLeavesThePollSnapshotsAlone(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"IC_1"}, eventIDs(poll(t, watcher, rocket12)))
+}
+
+func TestSinceReadsAnAbsenceLongerThanOnePageFromItsStart(t *testing.T) {
+	const happened = 120
+	pullRequest, issue := newRocketPullRequest(), newRocketIssue()
+	wanted := map[watch.Topic][]string{}
+	for i := range happened {
+		number, at := strconv.Itoa(i), i+3
+		pullRequest.timeline = append(pullRequest.timeline, issueComment("IC_"+number, "john-roe", "User", "Remark "+number, at))
+		pullRequest.reviews = append(pullRequest.reviews, review("PRR_"+number, "john-roe", "APPROVED", "", at))
+		issue.timeline = append(issue.timeline, issueComment("IC_issue_"+number, "john-roe", "User", "Remark "+number, at))
+		wanted[rocket12] = append(wanted[rocket12], "IC_"+number, "PRR_"+number)
+		wanted[rocket3] = append(wanted[rocket3], "IC_issue_"+number)
+	}
+	_, watcher := newForge(t, pullRequest, issue)
+
+	catch, err := watcher.Since(context.Background(), []watch.Topic{rocket12, rocket3}, minute(2))
+
+	require.NoError(t, err)
+	assert.Equal(t, slices.Concat(wanted[rocket12], wanted[rocket3]), eventIDs(catch.Events))
+	assert.Equal(t, []watch.Topic{rocket12, rocket3}, catch.Read)
+}
+
+// Each reply to a review comment is a review of its own, so an old pull request may have hundreds.
+func TestSinceLeavesOldReviewsUnread(t *testing.T) {
+	pullRequest := newRocketPullRequest()
+	for i := range 300 {
+		pullRequest.reviews = append(pullRequest.reviews, review("PRR_"+strconv.Itoa(i), "john-roe", "APPROVED", "", 1))
+	}
+	fake, watcher := newForge(t, pullRequest)
+
+	_, err := watcher.Since(context.Background(), []watch.Topic{rocket12}, minute(2))
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, fake.count("detail"))
+}
+
+func TestSinceLeavesATopicUnreadWhenAnOlderPageFails(t *testing.T) {
+	pullRequest := newRocketPullRequest()
+	for i := range 60 {
+		pullRequest.timeline = append(pullRequest.timeline, issueComment("IC_"+strconv.Itoa(i), "john-roe", "User", "Remark", 5))
+	}
+	fake, watcher := newForge(t, pullRequest, newRocketIssue())
+	fake.update(func() { fake.failsOlder = true })
+
+	catch, err := watcher.Since(context.Background(), []watch.Topic{rocket12, rocket3}, minute(2))
+
+	require.ErrorContains(t, err, "Resource limits")
+	assert.Empty(t, catch.Events)
+	assert.Equal(t, []watch.Topic{rocket3}, catch.Read)
+}
+
+// The computer slept: the app goes on where it stopped.
+func TestPollAfterALongPauseReadsItFromItsStart(t *testing.T) {
+	pullRequest := newRocketPullRequest()
+	fake, watcher := newForge(t, pullRequest)
+	poll(t, watcher, rocket12)
+	var wanted []string
+	fake.update(func() {
+		for i := range 120 {
+			id := "IC_" + strconv.Itoa(i)
+			pullRequest.timeline = append(pullRequest.timeline, issueComment(id, "john-roe", "User", "Remark", i+1))
+			wanted = append(wanted, id)
+		}
+		pullRequest.touch(120)
+	})
+
+	events := poll(t, watcher, rocket12)
+
+	assert.Equal(t, wanted, eventIDs(events))
+}
+
+func TestFirstPollReadsOnePageOfALongHistory(t *testing.T) {
+	pullRequest := newRocketPullRequest()
+	for i := range 300 {
+		pullRequest.timeline = append(pullRequest.timeline, issueComment("IC_"+strconv.Itoa(i), "john-roe", "User", "Remark", 0))
+	}
+	fake, watcher := newForge(t, pullRequest)
+
+	poll(t, watcher, rocket12)
+
+	assert.Equal(t, 1, fake.count("detail"))
 }
 
 func TestSinceCountsARefusedTopicAsReadAndReportsTheCost(t *testing.T) {

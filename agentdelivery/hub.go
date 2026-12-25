@@ -74,13 +74,14 @@ type subscriptionState struct {
 	unread   map[watch.Topic]time.Time
 	catchUps map[forge.AccountID]*catchUp
 	// departures counts the times the session went away, so a read begun before the latest one is not trusted.
-	departures    uint64
-	authors       []*authorState
-	repositories  []*repositoryState
-	addressed     []*addressedState
-	connectedAt   time.Time
-	policy        watch.Policy
-	delivered     map[string]struct{}
+	departures   uint64
+	authors      []*authorState
+	repositories []*repositoryState
+	addressed    []*addressedState
+	connectedAt  time.Time
+	policy       watch.Policy
+	// delivered are the events by ID, for the read of what the session missed; zero until one is handed over.
+	delivered     map[string]DeliveredEvent
 	deliveryError string
 	droppedEvents int
 	// waiting are the events kept for the session's next connection.
@@ -101,7 +102,7 @@ func NewHub(now func() time.Time) *Hub {
 
 func newSubscriptionState(connectedAt time.Time) *subscriptionState {
 	return &subscriptionState{
-		connectedAt: connectedAt, delivered: map[string]struct{}{},
+		connectedAt: connectedAt, delivered: map[string]DeliveredEvent{},
 		unread: map[watch.Topic]time.Time{}, catchUps: map[forge.AccountID]*catchUp{},
 	}
 }
@@ -213,7 +214,7 @@ func (h *Hub) Sessions() []Session {
 	return sessions
 }
 
-// A subscription closed after Publish released the lock can still receive that batch.
+// A subscription closed after Publish released the lock can still receive the event in hand.
 func (h *Hub) Publish(events []watch.Event) {
 	h.publish(events, func(*Connection) bool { return true })
 }
@@ -226,10 +227,9 @@ func (h *Hub) publish(events []watch.Event, among func(*Connection) bool) {
 }
 
 type delivery struct {
-	deliver func(watch.Event)
-	event   watch.Event
-	owner   *subscriptionState
-	epoch   uint64
+	to    *Connection
+	event watch.Event
+	epoch uint64
 }
 
 // collectLocked marks each event delivered to the connections among that receive it and lists the deliveries
@@ -239,7 +239,7 @@ func (h *Hub) collectLocked(events []watch.Event, among func(*Connection) bool) 
 	for _, e := range events {
 		for _, s := range h.subs {
 			if among(s) && s.admits(e) {
-				deliveries = append(deliveries, delivery{deliver: s.deliver, event: e, owner: s.subscriptionState, epoch: s.pauseEpoch})
+				deliveries = append(deliveries, delivery{to: s, event: e, epoch: s.pauseEpoch})
 			}
 		}
 	}
@@ -249,13 +249,33 @@ func (h *Hub) collectLocked(events []watch.Event, among func(*Connection) bool) 
 func (h *Hub) deliverAll(deliveries []delivery) {
 	for _, d := range deliveries {
 		h.mu.Lock()
-		current := !d.owner.paused && d.owner.pauseEpoch == d.epoch
+		to := h.receiverLocked(d)
 		h.mu.Unlock()
-		if !current {
+		if to == nil {
 			continue
 		}
-		d.deliver(d.event)
+		to.deliver(d.event)
+		h.mu.Lock()
+		to.delivered[d.event.ID] = deliveredAt(h.now(), d.event)
+		h.mu.Unlock()
 	}
+}
+
+// receiverLocked is the connection of the session that takes the event by now, nil if none does. An event that finds the
+// session gone is not delivered, so the read of what the session missed brings it again.
+func (h *Hub) receiverLocked(d delivery) *Connection {
+	session := d.to.subscriptionState
+	if session.paused || session.pauseEpoch != d.epoch {
+		return nil
+	}
+	if !d.to.closed {
+		return d.to
+	}
+	if i := slices.IndexFunc(h.subs, func(other *Connection) bool { return other.subscriptionState == session }); i >= 0 {
+		return h.subs[i]
+	}
+	delete(session.delivered, d.event.ID)
+	return nil
 }
 
 func (h *Hub) changed() {
@@ -326,7 +346,7 @@ func (s *Connection) admits(e watch.Event) bool {
 	if _, seen := s.delivered[e.ID]; seen {
 		return false
 	}
-	s.delivered[e.ID] = struct{}{}
+	s.delivered[e.ID] = DeliveredEvent{}
 	return !s.paused && s.policy.Accepts(e)
 }
 

@@ -1,6 +1,7 @@
 package agentdelivery_test
 
 import (
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -53,6 +54,184 @@ func TestRestartedSessionGetsItsWatchesBack(t *testing.T) {
 	assert.Empty(t, hub.BeginCatchUps(), "one read of a gap at a time")
 	hub.FinishCatchUp(gaps[0], nil, gaps[0].Topics)
 	assert.Empty(t, hub.BeginCatchUps(), "a complete read closes the gap")
+}
+
+func dated(id string, at time.Time) watch.Event {
+	e := event(id, rocket)
+	e.At = at
+	return e
+}
+
+func TestRestartedAppDoesNotRepeatWhatTheSessionGotBeforeTheQuit(t *testing.T) {
+	at := &clock{now: noon}
+	hub := agentdelivery.NewHub(at.read)
+	hub.Connect("claude-code", "session-1", func(watch.Event) {}).Watch(watched(rocket, "Rocket"))
+	hub.Publish([]watch.Event{dated("given", noon)})
+	at.now = noon.Add(30 * time.Second)
+	remembered := hub.RememberedSessions()
+	require.Len(t, remembered, 1)
+	remembered[0].DetachedAt = at.now
+
+	restarted := agentdelivery.NewHub(at.read)
+	require.NoError(t, restarted.RestoreSessions(remembered))
+	var after recorder
+	restarted.Connect("claude-code", "session-1", after.deliver)
+	gaps := restarted.BeginCatchUps()
+	require.Len(t, gaps, 1)
+	restarted.FinishCatchUp(gaps[0], []watch.Event{dated("given", noon), dated("missed", at.now)}, gaps[0].Topics)
+
+	assert.Equal(t, []string{"missed"}, after.ids())
+}
+
+// The session hears of the topic from the polls while its account cannot be asked for what came before.
+func TestWhatTheSessionGotSinceAnUnreadGapBeganIsNotRepeatedByLaterRuns(t *testing.T) {
+	at := &clock{now: noon}
+	remembered := []agentdelivery.RememberedSession{{
+		Client: "claude-code", Session: "session-1", Topics: []watch.WatchedTopic{watched(rocket, "Rocket")}, DetachedAt: noon,
+	}}
+	for run := range 3 {
+		hub := agentdelivery.NewHub(at.read)
+		require.NoError(t, hub.RestoreSessions(remembered))
+		hub.Connect("claude-code", "session-1", func(watch.Event) {})
+		if run == 0 {
+			hub.Publish([]watch.Event{dated("given", at.now)})
+		}
+		at.now = at.now.Add(time.Hour)
+		remembered = hub.RememberedSessions()
+	}
+
+	hub := agentdelivery.NewHub(at.read)
+	require.NoError(t, hub.RestoreSessions(remembered))
+	var after recorder
+	hub.Connect("claude-code", "session-1", after.deliver)
+	gaps := hub.BeginCatchUps()
+	require.Len(t, gaps, 1)
+	require.Equal(t, noon, gaps[0].Since)
+	hub.FinishCatchUp(gaps[0], []watch.Event{dated("missed", noon), dated("given", noon)}, gaps[0].Topics)
+
+	assert.Equal(t, []string{"missed"}, after.ids())
+}
+
+func TestAppThatStopsBeforeAnEventIsHandedOverGivesItInItsNextRun(t *testing.T) {
+	hub := agentdelivery.NewHub(fixedClock)
+	var remembered []agentdelivery.RememberedSession
+	hub.Connect("claude-code", "session-1", func(watch.Event) {
+		remembered = hub.RememberedSessions()
+	}).Watch(watched(rocket, "Rocket"))
+	hub.Publish([]watch.Event{dated("on-its-way", noon)})
+	require.Len(t, remembered, 1)
+	remembered[0].DetachedAt = noon
+
+	restarted := agentdelivery.NewHub(fixedClock)
+	require.NoError(t, restarted.RestoreSessions(remembered))
+	var after recorder
+	restarted.Connect("claude-code", "session-1", after.deliver)
+	gaps := restarted.BeginCatchUps()
+	require.Len(t, gaps, 1)
+	restarted.FinishCatchUp(gaps[0], []watch.Event{dated("on-its-way", noon)}, gaps[0].Topics)
+
+	assert.Equal(t, []string{"on-its-way"}, after.ids())
+}
+
+// The other account is signed out, so its topic stays unread for weeks.
+func TestRememberedSessionKeepsOnlyTheEventsItsUnreadTopicsCanBringAgain(t *testing.T) {
+	at := &clock{now: noon}
+	hub := agentdelivery.NewHub(at.read)
+	session := hub.Connect("claude-code", "session-1", func(watch.Event) {})
+	session.Watch(watched(rocket, "Rocket"))
+	session.Watch(watched(lander, "Lander"))
+	hub.Polled([]watch.Topic{rocket, lander}, noon)
+	onLander := event("on-lander", lander)
+	hub.Publish([]watch.Event{dated("long-ago", noon), onLander})
+	at.now = noon.Add(time.Hour)
+	hub.Polled([]watch.Topic{rocket}, at.now)
+	hub.Publish([]watch.Event{dated("just-now", at.now)})
+
+	remembered := hub.RememberedSessions()
+
+	require.Len(t, remembered, 1)
+	assert.ElementsMatch(t, []string{"on-lander", "just-now"}, slices.Collect(maps.Keys(remembered[0].Delivered)))
+}
+
+func TestAppThatStopsWhileHandingOverWhatWasMissedGivesTheRestInItsNextRun(t *testing.T) {
+	at := &clock{now: noon}
+	hub := agentdelivery.NewHub(at.read)
+	before := hub.Connect("claude-code", "session-1", func(watch.Event) {})
+	before.Watch(watched(rocket, "Rocket"))
+	before.Close()
+	missed := []watch.Event{dated("first", noon.Add(time.Minute)), dated("second", noon.Add(2*time.Minute))}
+	var remembered []agentdelivery.RememberedSession
+	at.now = noon.Add(time.Hour)
+	hub.Connect("claude-code", "session-1", func(e watch.Event) {
+		if e.ID == "second" {
+			remembered = hub.RememberedSessions()
+		}
+	})
+	gaps := hub.BeginCatchUps()
+	require.Len(t, gaps, 1)
+	hub.FinishCatchUp(gaps[0], missed, gaps[0].Topics)
+	require.Len(t, remembered, 1)
+	remembered[0].DetachedAt = at.now
+
+	restarted := agentdelivery.NewHub(at.read)
+	require.NoError(t, restarted.RestoreSessions(remembered))
+	var after recorder
+	restarted.Connect("claude-code", "session-1", after.deliver)
+	gaps = restarted.BeginCatchUps()
+	require.Len(t, gaps, 1)
+	assert.Equal(t, noon, gaps[0].Since)
+	restarted.FinishCatchUp(gaps[0], missed, gaps[0].Topics)
+
+	assert.Equal(t, []string{"second"}, after.ids())
+}
+
+func TestSessionThatLeavesWhileItIsGivenWhatItMissedGetsTheRestOnItsReturn(t *testing.T) {
+	missed := []watch.Event{dated("1", noon), dated("2", noon), dated("3", noon), dated("4", noon), dated("5", noon)}
+	for name, prepare := range map[string]func(*testing.T, *agentdelivery.Connection){
+		"its chat stays open": func(*testing.T, *agentdelivery.Connection) {},
+		"its chat is stopped and has a stand-in": func(t *testing.T, session *agentdelivery.Connection) {
+			t.Helper()
+			session.SetChat("chat-1")
+			_, err := session.WatchRepository(rocketScope(t), false, &watch.RepositoryMarks{})
+			require.NoError(t, err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			at := &clock{now: noon}
+			hub := agentdelivery.NewHub(at.read)
+			before := hub.Connect("claude-code", "session-1", func(watch.Event) {})
+			before.Watch(watched(rocket, "Rocket"))
+			before.Close()
+			at.now = noon.Add(time.Hour)
+			var given recorder
+			var leaving *agentdelivery.Connection
+			hasLeft := false
+			leaving = hub.Connect("claude-code", "session-1", func(e watch.Event) {
+				if hasLeft {
+					return // the mailbox of a closed connection drops what comes
+				}
+				given.deliver(e)
+				if e.ID == "2" {
+					hasLeft = true
+					leaving.Close()
+				}
+			})
+			prepare(t, leaving)
+			readMissed(hub, missed)
+
+			at.now = noon.Add(2 * time.Hour)
+			hub.Connect("claude-code", "session-1", given.deliver).DeliverWaiting()
+			readMissed(hub, missed)
+
+			assert.Equal(t, []string{"1", "2", "3", "4", "5"}, given.ids())
+		})
+	}
+}
+
+func readMissed(hub *agentdelivery.Hub, missed []watch.Event) {
+	for _, gap := range hub.BeginCatchUps() {
+		hub.FinishCatchUp(gap, missed, gap.Topics)
+	}
 }
 
 func TestIncompleteCatchUpRetriesOnlyUnreadTopicsWithBackoff(t *testing.T) {

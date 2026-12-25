@@ -41,7 +41,7 @@ type forgeTopic interface {
 	key() string
 	typename() string
 	changePayload(query string) map[string]any
-	detailPayload(since string) map[string]any
+	detailPayload(asked detailVariables) map[string]any
 	lookupPayload() map[string]any
 }
 
@@ -163,7 +163,7 @@ func (p *forgePullRequest) changePayload(query string) map[string]any {
 	}
 }
 
-func (p *forgePullRequest) detailPayload(since string) map[string]any {
+func (p *forgePullRequest) detailPayload(asked detailVariables) map[string]any {
 	return map[string]any{
 		"url":           rocketPullURL,
 		"state":         p.state,
@@ -171,8 +171,8 @@ func (p *forgePullRequest) detailPayload(since string) map[string]any {
 		"headRefOid":    p.head,
 		"headRef":       map[string]any{"target": map[string]any{"oid": cmp.Or(p.branchTip, p.head)}},
 		"mergeable":     p.mergeable,
-		"timelineItems": map[string]any{"nodes": datedAfter(since, p.timeline)},
-		"reviews":       map[string]any{"nodes": p.reviews},
+		"timelineItems": pageBefore(asked.timeline, datedAfter(asked.since, p.timeline)),
+		"reviews":       pageBefore(asked.reviews, p.reviews),
 		"commits": map[string]any{"totalCount": p.commits, "nodes": []any{map[string]any{"commit": map[string]any{
 			"oid":               p.head,
 			"messageHeadline":   p.headline,
@@ -232,12 +232,12 @@ func (i *forgeIssue) changePayload(string) map[string]any {
 	}
 }
 
-func (i *forgeIssue) detailPayload(since string) map[string]any {
+func (i *forgeIssue) detailPayload(asked detailVariables) map[string]any {
 	return map[string]any{
 		"url":           rocketIssueURL,
 		"state":         i.state,
 		"updatedAt":     i.updatedAt.Format(time.RFC3339),
-		"timelineItems": map[string]any{"nodes": datedAfter(since, i.timeline)},
+		"timelineItems": pageBefore(asked.timeline, datedAfter(asked.since, i.timeline)),
 	}
 }
 
@@ -248,6 +248,27 @@ func (i *forgeIssue) lookupPayload() map[string]any {
 // Like GitHub, the fake leaves out what is dated at since itself.
 func datedAfter(since string, items []map[string]any) []map[string]any {
 	return slices.DeleteFunc(slices.Clone(items), func(item map[string]any) bool { return item["createdAt"].(string) <= since })
+}
+
+// detailVariables are from when on a detail query asks for a topic, and before which cursors.
+type detailVariables struct {
+	since             string
+	timeline, reviews any
+}
+
+// Like GitHub, the fake answers with the newest 50 before the cursor and tells whether there are older ones.
+func pageBefore(cursor any, items []map[string]any) map[string]any {
+	const pageSize = 50
+	end := len(items)
+	if cursor != nil {
+		end = slices.IndexFunc(items, func(item map[string]any) bool { return item["id"] == cursor })
+	}
+	start := max(end-pageSize, 0)
+	pageInfo := map[string]any{"hasPreviousPage": start > 0, "startCursor": nil}
+	if start < end {
+		pageInfo["startCursor"] = items[start]["id"]
+	}
+	return map[string]any{"nodes": items[start:end], "pageInfo": pageInfo}
 }
 
 func reference(typename, path string, number int, title string) map[string]any {
@@ -345,6 +366,8 @@ type fakeForge struct {
 	topLevel []map[string]any
 	// failing names the kinds of query whose topics GitHub fails to read this time.
 	failing map[string]bool
+	// failsOlder makes GitHub fail to read every page but the newest.
+	failsOlder bool
 }
 
 func (f *fakeForge) queryTexts() []string {
@@ -406,7 +429,7 @@ func (f *fakeForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		key := strings.ToLower(fmt.Sprintf("%s/%s#%v", request.Variables["o"+index], request.Variables["r"+index], number))
 		topic, ok := f.topics[key]
 		matchesType := ok && (field == "issueOrPullRequest" || (field == "pullRequest") == (topic.typename() == "PullRequest"))
-		if f.failing[fake] {
+		if f.failing[fake] || f.failsOlder && request.Variables["t"+index] != nil {
 			data["p"+index] = map[string]any{field: nil}
 			problems = append(problems, map[string]any{
 				"type":    "RESOURCE_LIMITS_EXCEEDED",
@@ -426,7 +449,13 @@ func (f *fakeForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		payload := map[string]func() map[string]any{
 			"change": func() map[string]any { return topic.changePayload(request.Query) },
-			"detail": func() map[string]any { return topic.detailPayload(request.Variables["s"+index].(string)) },
+			"detail": func() map[string]any {
+				return topic.detailPayload(detailVariables{
+					since:    request.Variables["s"+index].(string),
+					timeline: request.Variables["t"+index],
+					reviews:  request.Variables["v"+index],
+				})
+			},
 			"lookup": topic.lookupPayload,
 		}[fake]()
 		data["p"+index] = map[string]any{field: payload}

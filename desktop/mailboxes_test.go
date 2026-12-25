@@ -187,6 +187,20 @@ func TestSessionMailboxShutdownReleasesHooksAndRejectsNewAttachments(t *testing.
 	require.ErrorContains(t, err, "closed")
 }
 
+// The app quits while a poll hands over its events.
+func TestEventThatFindsTheMailboxesClosedIsKeptForTheNextRun(t *testing.T) {
+	w, _ := mailboxBackend(t)
+	c := mailboxBackendHello(t, w)
+	c.subscription.Watch(mailboxTopic)
+	w.mailboxes.close()
+
+	w.hub.Publish([]watch.Event{{ID: "late", Kind: watch.KindComment, Topic: mailboxTopic.Topic}})
+
+	left := w.mailboxes.undelivered()[mailboxKey{"claude-code", "origin"}]
+	require.Len(t, left, 1)
+	assert.Equal(t, "late", left[0].ID)
+}
+
 func TestFailedMailboxHelloCleansUpAndFencesLaterOperations(t *testing.T) {
 	for _, failure := range []string{"attach", "restore"} {
 		t.Run(failure, func(t *testing.T) {

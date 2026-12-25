@@ -1,6 +1,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,7 +33,7 @@ const referenceFields = `__typename
   ... on PullRequest { number title url repository { nameWithOwner } }
   ... on Issue { number title url repository { nameWithOwner } }`
 
-// A selection reads one field of a repository; fields may use $since, which each alias binds to its own variable.
+// A selection reads one field of a repository; fields may use the variables of a mark, which each alias binds to its own.
 type selection struct {
 	field  string
 	fields string
@@ -55,7 +56,7 @@ timelineItems(itemTypes: ` + issueTimelineTypes + `) { totalCount }`},
 // review of its own.
 var detailSelections = map[watch.TopicType]selection{
 	watch.TopicPullRequest: {field: "pullRequest", fields: `title url state updatedAt author { __typename login } headRefOid headRef { target { oid } } mergeable
-timelineItems(since: $since, last: 50, itemTypes: [ISSUE_COMMENT, REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) { nodes {
+timelineItems(since: $since, last: 50, before: $timeline, itemTypes: [ISSUE_COMMENT, REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) { pageInfo { hasPreviousPage startCursor } nodes {
   __typename
   ... on IssueComment { id url body createdAt author { __typename login } }
   ... on ReviewRequestedEvent { id createdAt actor { __typename login } requestedReviewer {
@@ -66,7 +67,7 @@ timelineItems(since: $since, last: 50, itemTypes: [ISSUE_COMMENT, REVIEW_REQUEST
   ... on ClosedEvent { id createdAt actor { __typename login } }
   ... on ReopenedEvent { id createdAt actor { __typename login } }
 } }
-reviews(last: 50) { nodes { id url body state submittedAt author { __typename login } comments(first: 100) { nodes {
+reviews(last: 50, before: $reviews) { pageInfo { hasPreviousPage startCursor } nodes { id url body state submittedAt author { __typename login } comments(first: 100) { nodes {
   id url body state path line originalLine publishedAt createdAt author { __typename login }
 } } } }
 commits(last: 1) { totalCount nodes { commit { oid messageHeadline author { user { __typename login } }
@@ -78,7 +79,7 @@ commits(last: 1) { totalCount nodes { commit { oid messageHeadline author { user
   } } }
 } } }`},
 	watch.TopicIssue: {field: "issue", fields: `title url state updatedAt author { __typename login }
-timelineItems(since: $since, last: 50, itemTypes: ` + issueTimelineTypes + `) { nodes {
+timelineItems(since: $since, last: 50, before: $timeline, itemTypes: ` + issueTimelineTypes + `) { pageInfo { hasPreviousPage startCursor } nodes {
   __typename
   ... on IssueComment { id url body createdAt author { __typename login } }
   ... on ClosedEvent { id createdAt stateReason actor { __typename login } }
@@ -211,9 +212,9 @@ func (w *Watcher) Since(ctx context.Context, topics []watch.Topic, since time.Ti
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	run := &pollRun{}
-	marks := map[watch.Topic]time.Time{}
+	marks := map[watch.Topic]mark{}
 	for _, topic := range topics {
-		marks[topic] = since
+		marks[topic] = mark{since: since}
 	}
 	var catch watch.Catch
 	for batch := range slices.Chunk(topics, detailBatch) {
@@ -232,9 +233,9 @@ func (w *Watcher) Since(ctx context.Context, topics []watch.Topic, since time.Ti
 			if !ok {
 				continue
 			}
-			var detail detailPayload
-			if err := json.Unmarshal(raw, &detail); err != nil {
-				run.problems = append(run.problems, fmt.Errorf("decoding details of %s: %w", topic, err))
+			detail, err := w.readDetail(ctx, run, topic, raw, marks)
+			if err != nil {
+				run.problems = append(run.problems, err)
 				continue
 			}
 			then := snapshotAt(since, detail)
@@ -288,13 +289,13 @@ func (w *Watcher) detailEvents(
 		_, ok := stale[t]
 		return !ok
 	})
-	since := map[watch.Topic]time.Time{}
+	marks := map[watch.Topic]mark{}
 	for _, topic := range changed {
-		since[topic] = w.snapshots[topic].since
+		marks[topic] = mark{since: w.snapshots[topic].since}
 	}
 	var events []watch.Event
 	for batch := range slices.Chunk(changed, detailBatch) {
-		page, err := w.fetch(ctx, batch, func(t watch.Topic) selection { return detailSelections[t.Type] }, since)
+		page, err := w.fetch(ctx, batch, func(t watch.Topic) selection { return detailSelections[t.Type] }, marks)
 		if err != nil {
 			return events, fmt.Errorf("fetching changed topics: %w", err)
 		}
@@ -307,9 +308,10 @@ func (w *Watcher) detailEvents(
 			if !ok {
 				continue
 			}
-			var detail detailPayload
-			if err := json.Unmarshal(raw, &detail); err != nil {
-				return events, fmt.Errorf("decoding details of %s: %w", topic, err)
+			detail, err := w.readDetail(ctx, run, topic, raw, marks)
+			if err != nil {
+				run.problems = append(run.problems, err)
+				continue
 			}
 			previous, known := w.snapshots[topic]
 			if known {
@@ -320,6 +322,36 @@ func (w *Watcher) detailEvents(
 		}
 	}
 	return events, nil
+}
+
+// readDetail decodes the details of a topic and reads the pages of its history before them, back to its mark. The first
+// sight of a topic has no such date and needs none of its history.
+func (w *Watcher) readDetail(
+	ctx context.Context, run *pollRun, topic watch.Topic, raw json.RawMessage, marks map[watch.Topic]mark,
+) (detailPayload, error) {
+	var detail detailPayload
+	if err := json.Unmarshal(raw, &detail); err != nil {
+		return detailPayload{}, fmt.Errorf("decoding details of %s: %w", topic, err)
+	}
+	from := marks[topic]
+	for older := detail; !from.since.IsZero() && older.goesOnBefore(from.since); {
+		// A list read to its start has no cursor and stays where it ended.
+		from.timeline = cmp.Or(older.TimelineItems.PageInfo.StartCursor, from.timeline)
+		from.reviews = cmp.Or(older.Reviews.PageInfo.StartCursor, from.reviews)
+		marks[topic] = from
+		page, err := w.fetch(ctx, []watch.Topic{topic}, func(t watch.Topic) selection { return detailSelections[t.Type] }, marks)
+		if err != nil {
+			return detailPayload{}, fmt.Errorf("reading the earlier history of %s: %w", topic, err)
+		}
+		run.record(page)
+		older = detailPayload{}
+		if err := json.Unmarshal(page.found[topic], &older); err != nil {
+			return detailPayload{}, fmt.Errorf("the earlier history of %s stays unread: %w", topic, err)
+		}
+		detail.TimelineItems.Nodes = append(older.TimelineItems.Nodes, detail.TimelineItems.Nodes...)
+		detail.Reviews.Nodes = append(older.Reviews.Nodes, detail.Reviews.Nodes...)
+	}
+	return detail, nil
 }
 
 type rateLimit struct {
@@ -337,10 +369,16 @@ type fetched struct {
 	missing []error
 }
 
+// mark is from when on the history of a topic is read, and the cursors of the oldest items read so far.
+type mark struct {
+	since             time.Time
+	timeline, reviews *string
+}
+
 func (w *Watcher) fetch(
-	ctx context.Context, batch []watch.Topic, pick func(watch.Topic) selection, since map[watch.Topic]time.Time,
+	ctx context.Context, batch []watch.Topic, pick func(watch.Topic) selection, marks map[watch.Topic]mark,
 ) (fetched, error) {
-	request, err := topicsRequest(batch, pick, since)
+	request, err := topicsRequest(batch, pick, marks)
 	if err != nil {
 		return fetched{}, err
 	}
@@ -371,7 +409,7 @@ func (w *Watcher) fetch(
 
 // Owners, names and numbers travel as variables so payload text never becomes query syntax.
 func topicsRequest(
-	batch []watch.Topic, pick func(watch.Topic) selection, since map[watch.Topic]time.Time,
+	batch []watch.Topic, pick func(watch.Topic) selection, marks map[watch.Topic]mark,
 ) (graphQLRequest, error) {
 	var declarations []string
 	var body strings.Builder
@@ -389,10 +427,16 @@ func topicsRequest(
 		variables["o"+index], variables["r"+index], variables["n"+index] = owner, name, topic.Number
 		declarations = append(declarations, "$o"+index+": String!", "$r"+index+": String!", "$n"+index+": Int!")
 		fields := picked.fields
-		if since != nil {
-			variables["s"+index] = since[topic].UTC().Format(time.RFC3339)
-			declarations = append(declarations, "$s"+index+": DateTime!")
-			fields = strings.ReplaceAll(fields, "$since", "$s"+index)
+		if marks != nil {
+			from := marks[topic]
+			variables["s"+index], variables["t"+index] = from.since.UTC().Format(time.RFC3339), from.timeline
+			declarations = append(declarations, "$s"+index+": DateTime!", "$t"+index+": String")
+			// GitHub refuses a query that declares a variable it does not use, and an issue has no reviews.
+			if topic.Type == watch.TopicPullRequest {
+				variables["v"+index] = from.reviews
+				declarations = append(declarations, "$v"+index+": String")
+			}
+			fields = strings.NewReplacer("$since", "$s"+index, "$timeline", "$t"+index, "$reviews", "$v"+index).Replace(fields)
 		}
 		fmt.Fprintf(&body, "p%s: repository(owner: $o%s, name: $r%s) { %s(number: $n%s) { %s } }\n",
 			index, index, index, picked.field, index, fields)

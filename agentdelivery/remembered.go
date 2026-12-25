@@ -3,6 +3,7 @@ package agentdelivery
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +15,10 @@ import (
 // SessionRetention is how long the hub remembers a session after its last connection closed. Claude Code keeps a
 // conversation that long by default, so a session resumed later cannot exist.
 const SessionRetention = 30 * 24 * time.Hour
+
+// MissedOverlap is how much before a session went away the read of what it missed begins: the last poll may have been
+// that long ago. The events it was given before are delivered once anyway.
+const MissedOverlap = time.Minute
 
 // RememberedSession is what a session's next connection starts from when none is attached: an agent restarts its
 // MCP server when it restarts, and a resumed session keeps its ID. DetachedAt marks where the history the session
@@ -32,6 +37,8 @@ type RememberedSession struct {
 	Addressed    []RememberedAddressed  `json:"addressed,omitempty"`
 	// Waiting are the events the session has yet to be given.
 	Waiting []watch.Event `json:"waiting,omitempty"`
+	// Delivered are, by ID, the events given to the session that the read of what it missed may find again.
+	Delivered map[string]DeliveredEvent `json:"delivered,omitempty"`
 	// Chat is the one the session runs in, by the ID its host gave it.
 	Chat string `json:"chat,omitempty"`
 	// Wakes counts how often the chat was asked to start for the waiting events, and WakeAfter is when it may next be.
@@ -42,6 +49,20 @@ type RememberedSession struct {
 type UnreadTopic struct {
 	watch.Topic
 	Since time.Time `json:"since"`
+}
+
+type DeliveredEvent struct {
+	watch.Topic
+	At time.Time `json:"at"`
+}
+
+// deliveredAt dates a delivery no earlier than its event: some events carry no date, and a forge's clock may run ahead
+// of this computer's.
+func deliveredAt(now time.Time, e watch.Event) DeliveredEvent {
+	if e.At.After(now) {
+		now = e.At
+	}
+	return DeliveredEvent{Topic: e.Topic, At: now}
 }
 
 // RememberedAuthor keeps an author subscription and what its last scan found. A snapshot from before a pause is left out,
@@ -173,8 +194,9 @@ func (h *Hub) stateFrom(record RememberedSession) (*subscriptionState, error) {
 	state.paused = h.pauses[SessionPause{Client: record.Client, Session: record.Session}]
 	state.chat, state.waiting = record.Chat, slices.Clone(record.Waiting)
 	state.wakes, state.wakeAfter = record.Wakes, record.WakeAfter
+	maps.Copy(state.delivered, record.Delivered)
 	for _, e := range record.Waiting {
-		state.delivered[e.ID] = struct{}{}
+		state.delivered[e.ID] = deliveredAt(h.now(), e)
 	}
 	if err := state.policy.Restore(watch.SessionSnapshot{Topics: record.Topics, Excluded: record.Excluded, Filters: record.Filters}); err != nil {
 		return nil, err
@@ -241,10 +263,20 @@ func (s *Connection) rememberLocked() RememberedSession {
 		Client: s.client, Session: s.session,
 		Topics: snapshot.Topics, Excluded: snapshot.Excluded, Filters: snapshot.Filters,
 		Chat: s.chat, Waiting: slices.Clone(s.waiting), Wakes: s.wakes, WakeAfter: s.wakeAfter,
+		Delivered: map[string]DeliveredEvent{},
 	}
 	for _, watched := range s.allWatched() {
 		if since, isUnread := s.unreadSince(watched.Topic); isUnread {
 			record.Unread = append(record.Unread, UnreadTopic{Topic: watched.Topic, Since: since})
+		}
+	}
+	for id, delivered := range s.delivered {
+		readFrom, isUnread := s.unreadSince(delivered.Topic)
+		if !isUnread {
+			readFrom = s.hub.now()
+		}
+		if delivered.At.After(readFrom.Add(-MissedOverlap)) {
+			record.Delivered[id] = delivered
 		}
 	}
 	for _, a := range s.authors {
@@ -410,28 +442,33 @@ func (s *Connection) missed(now time.Time) map[forge.AccountID][]Missed {
 // gap, delivered to none, for its next connection.
 func (h *Hub) FinishCatchUp(gap Missed, events []watch.Event, read []watch.Topic) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	owner := gap.owner
-	owner.catchUps[gap.Account].reads--
+	defer func() { owner.catchUps[gap.Account].reads-- }()
 	attached := slices.ContainsFunc(h.subs, func(s *Connection) bool { return s.subscriptionState == owner })
 	if !attached || owner.pauseEpoch != gap.epoch || owner.departures != gap.departures {
-		h.mu.Unlock()
 		return
 	}
 	deliveries := h.collectLocked(events, func(s *Connection) bool { return s.subscriptionState == owner })
-	for _, topic := range read {
-		delete(owner.unread, topic)
-	}
+	h.mu.Unlock()
+	h.deliverAll(deliveries)
+	h.mu.Lock()
 	// Only this session was given what the read found; for the others a topic stays read up to its last poll.
 	for _, topic := range read {
 		if _, isPolled := h.polled[topic]; !isPolled {
 			h.polled[topic] = gap.begunAt
 		}
 	}
+	if owner.departures != gap.departures {
+		return
+	}
+	// An app that stops before this reads the topics again and gives what it had yet to hand over.
+	for _, topic := range read {
+		delete(owner.unread, topic)
+	}
 	if !owner.hasUnread(gap.Account) {
 		owner.catchUps[gap.Account].retry()
 	}
-	h.mu.Unlock()
-	h.deliverAll(deliveries)
 }
 
 func (s *subscriptionState) hasUnread(account forge.AccountID) bool {
