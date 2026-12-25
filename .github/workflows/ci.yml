@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/windows-linux]
   pull_request:
 
 permissions:
@@ -50,3 +50,33 @@ jobs:
       - name: Frontend tests
         working-directory: frontend
         run: mise exec -- npm test
+
+  other-systems:
+    name: Go tests on ${{ matrix.os }}, ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+        # The desktop package takes as long as all the others together.
+        suite: [desktop, others]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: "2026.11.5"
+          install_args: go
+
+      - name: GTK and WebKitGTK
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+
+      - name: Go tests
+        shell: bash
+        run: |
+          if [ "${{ matrix.suite }}" = desktop ]; then
+            mise exec go -- go test ./desktop/...
+          else
+            mise exec go -- go list ./... | grep -v '/desktop$' | xargs mise exec go -- go test
+          fi

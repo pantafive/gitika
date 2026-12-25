@@ -1,7 +1,8 @@
 #!/bin/bash
-# The app's whole path on Windows, in Git Bash: e2e/windows.sh <app> <pictures>
+# The app's whole path on Windows, in Git Bash: e2e/windows.sh <setup> <pictures>
 set -u
-app=$1 pictures=$2
+setup=$1 pictures=$2
+app="$LOCALAPPDATA/Programs/Gitika/gitika.exe"
 here=$(dirname "$0")
 forge=http://127.0.0.1:18081
 mkdir -p "$pictures"
@@ -18,7 +19,11 @@ window() { node "$here/window.js" 9222 "$1" "$(cygpath -m "$pictures")" "$forge"
 failed=0
 python "$here/forge.py" 18081 >"$pictures/forge.log" 2>&1 &
 python "$here/models.py" 18080 &
-launch
+"$setup" &
+sleep 12
+picture installed
+powershell -NoProfile -Command '(New-Object -ComObject WScript.Shell).SendKeys("{ENTER}")' # Finish, with Run Gitika checked
+sleep 8
 picture started
 powershell -NoProfile -Command 'Get-ChildItem "HKCU:\Control Panel\NotifyIconSettings" | Where-Object { (Get-ItemProperty $_.PSPath).ExecutablePath -like "*gitika*" } | ForEach-Object { Set-ItemProperty $_.PSPath IsPromoted 1; Get-ItemProperty $_.PSPath }'
 "$app"
@@ -45,5 +50,28 @@ picture notification
 explorer ms-actioncenter:
 sleep 4
 picture notification-centre
-tasklist | grep -i gitika
+python "$here/codex.py" 18081 "$(cygpath -m "$pictures")/codex.jsonl" node "$(cygpath -m "$(npm root -g)")/@openai/codex/bin/codex.js" || failed=1
+
+check() { local what=$1; shift; if "$@"; then echo "ok: $what"; else echo "FAILED: $what"; failed=1; fi; }
+sleep 600 | "$app" mcp >/dev/null & # An agent keeps the program open while it is replaced.
+"$app"
+window update
+sleep 10
+"$app"
+window updated
+picture the-new-version
+ls -la "$(dirname "$app")"
+
+"$(dirname "$app")/uninstall.exe" /S
+sleep 30
+picture removed
+gone() { ! "$@" | grep -i gitika; }
+check "the program is gone" gone find "$LOCALAPPDATA/Programs" -iname '*gitika*'
+check "the app ended" gone tasklist
+check "Claude Code has no hook of it" gone cat ~/.claude/settings.json
+check "Claude Code has no server of it" gone "$claude" mcp list
+check "Codex has no hook of it" gone cat ~/.codex/hooks.json
+check "Codex has no server of it" gone cat ~/.codex/config.toml
+check "nothing starts at login" gone reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run'
+check "Windows does not list it" gone reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 exit $failed

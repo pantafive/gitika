@@ -1,0 +1,35 @@
+#!/bin/bash
+# Installs, updates and removes the package on a bare system in a container, without a tray and without a keyring:
+# e2e/packages.sh <folder of the old package> <folder of the new one> <pictures>
+set -u
+old=$1 new=$2 pictures=$3
+tools="python3 xdotool openbox dbus-x11 procps"
+if command -v dnf >/dev/null; then
+  add() { dnf install -y -q "$@" >/dev/null; }
+  remove() { dnf remove -y -q gitika >/dev/null; }
+  add $tools ImageMagick xorg-x11-server-Xvfb util-linux
+  kind=rpm
+else
+  export DEBIAN_FRONTEND=noninteractive
+  add() { apt-get install -y -qq "$@" >/dev/null 2>&1; }
+  remove() { apt-get remove -y -qq gitika >/dev/null; }
+  apt-get update -qq && add $tools imagemagick xvfb
+  kind=deb
+fi
+failed=0
+check() { local what=$1; shift; if "$@"; then echo "ok: $what"; else echo "FAILED: $what"; failed=1; fi; }
+current() { ! readlink /proc/$(pgrep -xo gitika)/exe | grep -q deleted; }
+
+useradd -m jane
+mkdir -p "$pictures" && chown jane "$pictures"
+check "the package installs" add "$old"/*.$kind
+su jane -c "KEEP=1 dbus-run-session -- e2e/linux.sh none /usr/bin/gitika '$pictures'" &
+for _ in $(seq 60); do [ -e "$pictures/account-without-a-keyring.png" ] && break; sleep 1; done
+check "the app shows itself" [ -e "$pictures/account-without-a-keyring.png" ]
+check "the next version installs" add "$new"/*.$kind
+sleep 12
+check "the app runs on as the next version" current
+check "the package is removed" remove
+sleep 2
+check "the app ended" sh -c '! pgrep -x gitika'
+exit $failed

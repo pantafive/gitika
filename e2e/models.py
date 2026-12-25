@@ -16,7 +16,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply("application/json", json.dumps({"input_tokens": 10}).encode())
         text = answer(request)
         if self.path.startswith("/v1/responses"):
-            return self.reply_events(responses(text))
+            return self.reply_events(responses(request, text))
         if not self.path.startswith("/v1/messages"):
             return self.reply("application/json", b"{}")
         message = {
@@ -64,17 +64,20 @@ class Handler(BaseHTTPRequestHandler):
 
 def watched(request):
     """The URL the person asked the agent to watch, until the tool has answered."""
-    tools = [tool.get("name") for tool in request.get("tools") or []]
-    asked = re.findall(r"watch (http[^\s\"\\]+)", json.dumps(request["messages"]))
-    is_done = "toolu_e2e" in json.dumps(request["messages"])
-    return asked[0] if asked and not is_done and "mcp__gitika__watch" in tools else None
+    said = json.dumps(request.get("messages") or request.get("input"))
+    asked = re.findall(r"watch (http[^\s\"\\]+)", said)
+    return asked[0] if asked and "toolu_e2e" not in said and '"mcp__gitika' in json.dumps(request.get("tools")) else None
 
 
-def responses(text):
+def responses(request, text):
     item = {
         "id": "msg_e2e", "type": "message", "role": "assistant", "status": "completed",
         "content": [{"type": "output_text", "text": text, "annotations": []}],
     }
+    if url := watched(request):
+        item = {"id": "fc_e2e", "type": "function_call", "call_id": "toolu_e2e", "status": "completed", "arguments": json.dumps({"urls": [url]})}
+        groups = [tool["name"] for tool in request["tools"] if tool.get("type") == "namespace" and "gitika" in tool["name"]]
+        item |= {"name": "watch", "namespace": groups[0]} if groups else {"name": "mcp__gitika__watch"}
     usage = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
     return [
         {"type": "response.created", "response": {"id": "resp_e2e"}},
@@ -84,10 +87,9 @@ def responses(text):
 
 
 def answer(request):
-    """Says which Gitika events the last user message brought, so the transcript shows the wake reached the model."""
-    messages = request.get("messages") or request.get("input") or [{}]
-    last = json.dumps(messages[-1].get("content", ""))
-    return "I read the Gitika events." if "gitika-events-" in last else "Ready."
+    """Says whether Gitika's events reached the model."""
+    said = json.dumps(request.get("messages") or request.get("input"))
+    return "I read the Gitika events." if re.search(r"gitika-events-\w{6}", said) else "Ready."
 
 
 ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()

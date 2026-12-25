@@ -43,6 +43,26 @@ const steps = {
     await page.getByText("jane-doe").first().waitFor();
     await picture("window-after-restart");
   },
+  // The app starts again as the next version, which ends this connection.
+  async update() {
+    await tab("Settings");
+    const button = page.getByRole("button", { name: /^Update to / });
+    await button.scrollIntoViewIfNeeded();
+    await picture("window-a-new-version");
+    await button.click();
+    await page.waitForEvent("close", { timeout: 120000 });
+  },
+  async updated() {
+    await tab("Settings");
+    await page.getByText("jane-doe").first().waitFor();
+    for (const client of ["Claude Code", "Codex"]) {
+      const row = page.locator("li.agent").filter({ hasText: client });
+      await row.getByText(/^(Connected|Needs approval)$/).waitFor({ timeout: 40000 });
+    }
+    const version = page.getByText("9.0.1", { exact: true });
+    await version.scrollIntoViewIfNeeded();
+    await picture("window-the-new-version");
+  },
   async refresh() {
     await page.getByRole("button", { name: "Refresh" }).click();
     await page.keyboard.press("Escape");
@@ -51,7 +71,7 @@ const steps = {
 try {
   await steps[step]();
 } catch (error) {
-  await picture(`failed-${step}`);
+  await picture(`failed-${step}`).catch(() => {});
   throw error;
 } finally {
   await browser.close();
