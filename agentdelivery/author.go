@@ -26,7 +26,7 @@ type AuthorScan struct {
 	ID          string
 	Scope       watch.AuthorScope
 	Previous    []watch.AuthorPullRequest
-	// MissedSince is from when on a pull request may have been opened and closed unseen; zero if none was.
+	// MissedSince is from when on a pull request may have been opened and closed unseen.
 	MissedSince time.Time
 	StartedAt   time.Time
 	epoch       uint64
@@ -231,15 +231,11 @@ func (h *Hub) BeginAuthorScans(owner *Connection, id string) []AuthorScan {
 	return result
 }
 
-// missedSince is when the last scan began if the scans stopped for a while then: the app was closed, the session away or
-// the forge out of reach. It is zero otherwise, and after a pause, as nothing of its time is reported.
+// missedSince is when the last scan began, or now for a scan that reports nothing: the first one and the one after a
+// pause. Such a scan looks too, or the next one, which looks a little further back, would take what it left for news.
 func (a *authorState) missedSince(now time.Time) time.Time {
 	if a.Snapshot == nil || a.resumeBaseline {
-		return time.Time{}
-	}
-	isFirstOfTheRun := a.LastSuccess.IsZero()
-	if !isFirstOfTheRun && now.Sub(a.Snapshot.StartedAt) <= 2*AuthorScanInterval {
-		return time.Time{}
+		return now
 	}
 	return a.Snapshot.StartedAt
 }

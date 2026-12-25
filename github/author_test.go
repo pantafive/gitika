@@ -36,6 +36,7 @@ type authorForge struct {
 	reviewState string
 	failure     string
 	answerTakes time.Duration
+	counted     int // listings answered in full, which GitHub counts against the rate limit
 }
 
 // mergedPull is one the listing of closed ones shows, newest first.
@@ -103,6 +104,7 @@ func (f *authorForge) serveListing(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
+	f.counted++
 	if _, err := w.Write(body); err != nil {
 		panic(err)
 	}
@@ -491,6 +493,28 @@ func TestAuthorReadFindsThePullRequestsOpenedAndClosedSinceAMoment(t *testing.T)
 	}
 	assert.Equal(t, map[int]string{12: "merged ME_12", 13: "merged ME_13", 14: "merged ME_14", 15: "open "}, found,
 		"one closed before is left out, and a merge has the ID polls report it by")
+}
+
+func TestLookingForClosedPullRequestsIsFreeUntilOneIsClosed(t *testing.T) {
+	lastScan := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	f := &authorForge{pulls: []int{12}, merged: []mergedPull{{number: 11, openedAt: lastScan.Add(-time.Hour)}}}
+	reader, scope := readerFixture(f)
+	first, err := reader.ReadAuthor(t.Context(), scope, nil, lastScan)
+	require.NoError(t, err)
+	afterFirst := f.counted
+
+	unchanged, err := reader.ReadAuthor(t.Context(), scope, first.PullRequests, lastScan)
+	require.NoError(t, err)
+	afterUnchanged := f.counted
+	f.merged = append([]mergedPull{{number: 13, openedAt: lastScan.Add(time.Second)}}, f.merged...)
+	changed, err := reader.ReadAuthor(t.Context(), scope, unchanged.PullRequests, lastScan)
+
+	require.NoError(t, err)
+	assert.Equal(t, 4, afterFirst, "the open and the closed ones of the login and of an app by that name")
+	assert.Equal(t, 4, afterUnchanged)
+	assert.Equal(t, 5, f.counted)
+	require.Len(t, changed.PullRequests, 2)
+	assert.Equal(t, 13, changed.PullRequests[1].Number)
 }
 
 func TestAuthorReadTakesAsManyClosedPullRequestsAsAScanKeeps(t *testing.T) {
