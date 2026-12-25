@@ -6,7 +6,7 @@ here=$(dirname "$0")
 forge=http://127.0.0.1:18081
 mkdir -p "$pictures"
 pictures=$(realpath "$pictures")
-export XDG_CURRENT_DESKTOP=$desktop GTK_A11Y=atspi
+export XDG_CURRENT_DESKTOP=$desktop
 
 picture() {
   if [ "$desktop" = GNOME ]; then
@@ -16,6 +16,21 @@ picture() {
     import -window root "$pictures/$1.png"
   fi
 }
+# The web view shows nothing to accessibility tools under X, so the window is driven by the keyboard and by places in it.
+click() {
+  local id
+  id=$(xdotool search --onlyvisible --class gitika | tail -1)
+  xdotool mousemove --window "$id" "$1" "$2" sleep 0.2 click 1 sleep 0.5
+}
+check() { # <what> <command>: waits up to 30 s for the command to succeed
+  local what=$1; shift
+  for _ in $(seq 60); do
+    if "$@" >/dev/null 2>&1; then echo "ok: $what"; return; fi
+    sleep 0.5
+  done
+  echo "FAILED: $what"; failed=1
+}
+failed=0
 launch() { "$app" >>"$pictures/app.log" 2>&1 & running=$!; sleep 5; }
 
 case $desktop in
@@ -51,32 +66,50 @@ picture started
 "$app" >>"$pictures/app.log" 2>&1
 sleep 3
 picture second-launch-opens-the-window
+check "the app runs" kill -0 $running
 if [ "$desktop" = GNOME ]; then
+  gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell --method org.gnome.Shell.Eval 'Main.messageTray._bannerBin.hide()'
+  picture second-launch-opens-the-window
   kill $running
-  exit
+  exit $failed
 fi
 
 python3 "$here/forge.py" 18081 >"$pictures/forge.log" 2>&1 &
 python3 "$here/models.py" 18080 &
+click 230 127 # Add account
+xdotool key --delay 60 Tab Tab Tab Return Tab Tab # Use a token instead, Server
+xdotool type --delay 15 $forge
+xdotool key --delay 60 Tab Tab
+xdotool type --delay 15 ghp-example
+picture add-account
+xdotool key Return
 if [ "$desktop" = none ]; then
-  python3 "$here/window.py" "$pictures" refused $forge
-  exit
+  sleep 5
+  picture account-without-a-keyring
+  exit $failed
 fi
-failed=0
-python3 "$here/window.py" "$pictures" account $forge || failed=1
+check "the account is added" grep -q jane-doe ~/.config/gitika/settings.json
+check "the token is in the keyring" secret-tool search service gitika
+sleep 2
+picture account
 kill $running
 wait $running
+: >"$pictures/forge.log"
 launch
+check "the token survives a restart" grep -q "GET /api/v3/notifications" "$pictures/forge.log"
 "$app"
-python3 "$here/window.py" "$pictures" restarted || failed=1
-[ "$desktop" = XFCE ] || exit $failed
-
-"$app"
-python3 "$here/window.py" "$pictures" connect || failed=1
-cp ~/.claude/settings.json "$pictures/claude-settings.json"
-cp ~/.codex/hooks.json "$pictures/codex-hooks.json"
+sleep 2
+xdotool key ctrl+2 sleep 1
+picture after-restart
+xdotool key ctrl+4 sleep 1
+click 374 246 # Connect Claude Code
+check "Claude Code has the hooks" grep -q gitika ~/.claude/settings.json
+sleep 3
+click 374 312 # Connect Codex
+check "Codex has the hooks" grep -q gitika ~/.codex/hooks.json
+sleep 3
+picture agents-connected
 python3 "$here/claude.py" claude 18081 "$pictures/claude.jsonl" || failed=1
-xdotool mousemove 20 700 click 1
-sleep 65
+xdotool key ctrl+r sleep 2
 picture notification
 exit $failed
