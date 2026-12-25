@@ -21,13 +21,19 @@ import (
 type crashingStore struct {
 	desktop.StateStore[agentdelivery.RememberedSession]
 	crashed atomic.Bool
+	// saved is what the file holds. The test asks it and not the file: Windows replaces no file that someone reads.
+	saved atomic.Pointer[[]agentdelivery.RememberedSession]
 }
 
 func (s *crashingStore) Save(records []agentdelivery.RememberedSession) error {
 	if s.crashed.Load() {
 		return nil
 	}
-	return s.StateStore.Save(records)
+	err := s.StateStore.Save(records)
+	if err == nil {
+		s.saved.Store(&records)
+	}
+	return err
 }
 
 // crashAfter runs the app with an attached session that watches rocketURL and has yet to take held, crashes it once it
@@ -60,8 +66,8 @@ func crashAfter(t *testing.T, ran time.Duration, held watch.Event, missed ...wat
 		now.Store(&at)
 		require.NoError(t, first.service.UpdatePreferences(settings.PreferencesPatch{}))
 		require.Eventually(t, func() bool {
-			remembered, err := store.Load()
-			return err == nil && len(remembered) == 1 && remembered[0].DetachedAt.Equal(at)
+			remembered := store.saved.Load()
+			return remembered != nil && len(*remembered) == 1 && (*remembered)[0].DetachedAt.Equal(at)
 		}, awaitLimit, time.Millisecond, "the file tells when the app last ran")
 	}
 	store.crashed.Store(true)
