@@ -72,7 +72,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${{ matrix.packages }} \
-            libgtk-4-1 libwebkitgtk-6.0-4 xvfb xdotool imagemagick dbus-x11 at-spi2-core python3-gi gir1.2-atspi-2.0 \
+            libgtk-4-1 libwebkitgtk-6.0-4 xvfb xdotool imagemagick dbus-x11 \
             adwaita-icon-theme fonts-dejavu libsecret-tools
           npm install -g @anthropic-ai/claude-code @openai/codex
       - name: Run

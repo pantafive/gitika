@@ -12,7 +12,7 @@ for root in HKCU HKLM; do
 done
 
 picture() { powershell -NoProfile -File "$(cygpath -m "$here/screen.ps1")" "$(cygpath -w "$pictures/$1.png")"; }
-launch() { "$app" >>"$pictures/app.log" 2>&1 & running=$!; sleep 8; }
+launch() { "$app" >>"$pictures/app.log" 2>&1 & sleep 8; }
 window() { node "$here/window.js" 9222 "$1" "$(cygpath -m "$pictures")" "$forge" || failed=1; }
 
 failed=0
