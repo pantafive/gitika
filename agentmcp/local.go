@@ -11,20 +11,21 @@ import (
 	"time"
 
 	"github.com/pantafive/gitika/codex"
-	"github.com/pantafive/gitika/orca"
 	"github.com/pantafive/gitika/redact"
 )
 
 type LocalOptions struct {
 	SocketPath string
-	Log        *slog.Logger
+	// Chat is as in Options.
+	Chat string
+	Log  *slog.Logger
 }
 
 func RunLocal(ctx context.Context, options LocalOptions) error {
 	return Run(ctx, Options{
 		Stdin: os.Stdin, Stdout: os.Stdout, Log: options.Log, Session: os.Getenv("CLAUDE_CODE_SESSION_ID"),
 		Process:    os.Getppid(),
-		Chat:       orca.ChatOf(ctx, os.Getppid()),
+		Chat:       options.Chat,
 		Repository: &codex.Repository{Run: runRepositoryCommand, Now: time.Now, Interval: 30 * time.Second},
 		Dial: func() (net.Conn, error) {
 			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", options.SocketPath)

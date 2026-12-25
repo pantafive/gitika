@@ -81,7 +81,7 @@ type Request struct {
 	Stream bool `json:"stream,omitempty"`
 	// Process is the Claude Code process that started the MCP server; its hooks find the session's mailbox by it.
 	Process int `json:"process,omitempty"`
-	// Chat is the Orca chat whose own agent runs the session, which the app can start again; empty for any other session.
+	// Chat is the one whose own agent runs the session, when its host can start it again.
 	Chat   string        `json:"chat,omitempty"`
 	URL    string        `json:"url,omitempty"`
 	Filter *watch.Filter `json:"filter,omitempty"`

@@ -24,7 +24,7 @@ const assistantChat = "0f7a3a3e-1d5c-4c55-9a39-2f9e6c1f7b10"
 
 type chatMessage struct{ chat, text string }
 
-// chatHarness runs the service with an Orca whose chats record the messages sent to them.
+// chatHarness runs the service with a host whose chats record the messages sent to them.
 type chatHarness struct {
 	*harness
 	path, directory string
@@ -69,7 +69,7 @@ func (h *chatHarness) run(t *testing.T) *agentMCP {
 	return mcp
 }
 
-// stopChat ends the chat's agent, as Orca does with an idle chat, and lets an hour pass.
+// stopChat ends the chat's agent, as a host does with an idle one, and lets an hour pass.
 func (h *chatHarness) stopChat(t *testing.T, mcp *agentMCP) {
 	t.Helper()
 	mcp.stop()

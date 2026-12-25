@@ -16,7 +16,7 @@ import (
 
 const assistantChat = "0f7a3a3e-1d5c-4c55-9a39-2f9e6c1f7b10"
 
-// stopChat connects a session of assistantChat, subscribes it and closes its only connection, as happens when Orca
+// stopChat connects a session of assistantChat, subscribes it and closes its only connection, as happens when a host
 // stops the process of an idle chat. It returns the closed connection.
 func stopChat(t *testing.T, hub *agentdelivery.Hub, subscribe ...func(*agentdelivery.Connection) error) *agentdelivery.Connection {
 	t.Helper()
@@ -73,7 +73,7 @@ func TestChatIsWokenAfterItsSessionWasResumedWithoutNamingIt(t *testing.T) {
 	assert.Equal(t, assistantChat, wakes[0].Chat)
 }
 
-// wakesWithin runs the hub's clock and returns how long after its start each wake came; Orca accepts every one.
+// wakesWithin runs the hub's clock and returns how long after its start each wake came; the host accepts every one.
 func wakesWithin(hub *agentdelivery.Hub, at *clock, span time.Duration) []time.Duration {
 	var after []time.Duration
 	for start := at.now; at.now.Sub(start) < span; at.now = at.now.Add(time.Minute) {
@@ -214,7 +214,7 @@ func TestPausedChatIsNotWoken(t *testing.T) {
 	assert.Empty(t, hub.BeginWakes())
 }
 
-func TestSessionOutsideOrcaIsNotWoken(t *testing.T) {
+func TestSessionWithoutAChatIsNotWoken(t *testing.T) {
 	at := &clock{now: subscribedAt}
 	hub := agentdelivery.NewHub(at.read)
 	sub := hub.Connect("claude-code", "secretary", func(watch.Event) {})
@@ -264,11 +264,11 @@ func TestWakeThatFailsIsShownAndTriedAgain(t *testing.T) {
 	wakes := hub.BeginWakes()
 	require.Len(t, wakes, 1)
 
-	hub.FinishWake(wakes[0], errors.New("Orca is not running"))
+	hub.FinishWake(wakes[0], errors.New("the host is not running"))
 
 	assert.Empty(t, hub.BeginWakes())
 	require.Len(t, hub.Sessions(), 1)
-	assert.Equal(t, "Orca is not running", hub.Sessions()[0].DeliveryError)
+	assert.Equal(t, "the host is not running", hub.Sessions()[0].DeliveryError)
 	assert.False(t, hub.Sessions()[0].Watching, "a stopped chat is not connected")
 	at.now = noon.Add(3 * time.Minute)
 	again := hub.BeginWakes()
@@ -299,16 +299,16 @@ func TestClosedChatIsLeftAlone(t *testing.T) {
 	assert.Empty(t, hub.Watched())
 	var resumed recorder
 	hub.Connect("claude-code", "secretary", resumed.deliver).DeliverWaiting()
-	assert.Equal(t, []string{"left"}, resumed.ids(), "the conversation can still be resumed outside Orca")
+	assert.Equal(t, []string{"left"}, resumed.ids(), "the conversation can still be resumed elsewhere")
 }
 
-func TestChatThatOrcaMissedOnceIsWokenLater(t *testing.T) {
+func TestChatThatItsHostMissedOnceIsWokenLater(t *testing.T) {
 	at := &clock{now: noon}
 	hub := agentdelivery.NewHub(at.read)
 	stopChat(t, hub, toJane).Keep(event("left", rocket))
 
 	for _, answer := range []error{
-		agentdelivery.ErrChatClosed, errors.New("Orca is not running"), agentdelivery.ErrChatClosed, nil,
+		agentdelivery.ErrChatClosed, errors.New("the host is not running"), agentdelivery.ErrChatClosed, nil,
 	} {
 		at.now = at.now.Add(10 * time.Minute)
 		wakes := hub.BeginWakes()

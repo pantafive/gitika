@@ -32,7 +32,7 @@ type RememberedSession struct {
 	Addressed    []RememberedAddressed  `json:"addressed,omitempty"`
 	// Waiting are the events the session has yet to be given.
 	Waiting []watch.Event `json:"waiting,omitempty"`
-	// Chat is the Orca chat the session runs in.
+	// Chat is the one the session runs in, by the ID its host gave it.
 	Chat string `json:"chat,omitempty"`
 	// Wakes counts how often the chat was asked to start for the waiting events, and WakeAfter is when it may next be.
 	Wakes     int       `json:"wakes,omitempty"`

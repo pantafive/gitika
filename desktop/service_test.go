@@ -587,7 +587,7 @@ type setup struct {
 	codex                  *fakeCodex
 	// codexQueue receives what Gitika queues into a Codex session; nil leaves Codex sessions without delivery.
 	codexQueue func(ctx context.Context, thread, message string) error
-	// wakeChat receives what Gitika sends to a stopped Orca chat.
+	// wakeChat receives what Gitika sends to a stopped chat.
 	wakeChat func(ctx context.Context, chat, message string) error
 	// claudeSettings, when set, is ~/.claude/settings.json before the service starts.
 	claudeSettings string

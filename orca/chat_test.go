@@ -24,7 +24,7 @@ func TestMain(m *testing.M) {
 	case !isProgram:
 		os.Exit(m.Run())
 	case commands == "":
-		fmt.Print(orca.ChatOf(context.Background(), os.Getpid()))
+		fmt.Print(orca.NewCLI(nil).ChatOf(context.Background(), os.Getpid()))
 	default:
 		if err := runCommands(context.Background(), commands, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)

@@ -48,7 +48,7 @@ type Options struct {
 	// Process is the process that started the MCP server: for Claude Code the process whose hooks deliver the
 	// session's events, which keeps its ID when /clear gives the conversation a new session ID.
 	Process int
-	// Chat is the Orca chat whose own agent runs the Claude Code session; empty for any other session.
+	// Chat is the one whose own agent runs the Claude Code session, when its host can start it again.
 	Chat string
 	// Log must not write to Stdout, which carries the protocol.
 	Log *slog.Logger
