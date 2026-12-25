@@ -72,6 +72,18 @@ func TestSinceReportsChecksThatFinishedAfterTheMark(t *testing.T) {
 			want:   []string{passedAtFive},
 		},
 		{
+			name:   "one run cancelled before the mark and one after",
+			rollup: "FAILURE",
+			suites: []map[string]any{endedRun(7, "Lint", "CANCELLED", 1), endedRun(8, "CI", "CANCELLED", 5)},
+			want:   []string{"run:8:2026-10-14T09:05:00Z:CANCELLED"},
+		},
+		{
+			name:   "run cancelled long before the mark and moved by GitHub since",
+			rollup: "FAILURE",
+			suites: []map[string]any{movedLater(endedRun(7, "CI", "CANCELLED", -monthsAgo))},
+			want:   []string{},
+		},
+		{
 			name:   "passed before the mark",
 			rollup: "SUCCESS",
 			checks: []map[string]any{checkRun(101, "test", "COMPLETED", "SUCCESS", 1)},

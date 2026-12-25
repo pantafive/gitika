@@ -21,6 +21,16 @@ func TestCodexCheckDetails(t *testing.T) {
 	assert.Equal(t, "### CI check failed\n\nPR: octo-org/rocket#12\nTitle: \"Fix launch sequence\"\nTime: 2026-10-27T12:30:00Z\nEvent: check Unit tests failed\n\nLink: https://github.com/octo-org/rocket/actions/runs/42/job/43\n\nKind: check_failed\nEvent ID: check:42:FAILURE", Detailed(titled(e, "Fix launch sequence")))
 }
 
+func TestACancelledRunIsNotCalledFailed(t *testing.T) {
+	e := watch.Event{
+		ID: "run:7:2026-10-27T12:30:00Z:CANCELLED", Kind: watch.KindCheckFailed,
+		Topic:   watch.Topic{Repository: "octo-org/rocket", Number: 12, Type: watch.TopicPullRequest},
+		Summary: "workflow CI cancelled", URL: "https://github.com/octo-org/rocket/actions/runs/42",
+	}
+
+	assert.Equal(t, "CI cancelled · octo-org/rocket#12\nworkflow CI cancelled\nhttps://github.com/octo-org/rocket/actions/runs/42", Compact(e))
+}
+
 func TestCodexReviewDetailsAndMissingContext(t *testing.T) {
 	e := watch.Event{
 		Kind: watch.KindReviewComment, Actor: forge.Actor{Login: "jane-doe"}, Own: true,
@@ -49,7 +59,7 @@ func TestCompactCodexEventsKeepSignalsWithoutQuotedBodies(t *testing.T) {
 				URL: "https://github.com/octo-org/rocket/pull/12#review-42", Path: "launch.go", Line: 42,
 			}
 			got := Compact(e)
-			assert.Contains(t, got, heading(kind)+" · octo-org/rocket#12 · @jane-doe")
+			assert.Contains(t, got, heading(e)+" · octo-org/rocket#12 · @jane-doe")
 			assert.Contains(t, got, "requested changes: launch test failed")
 			assert.Contains(t, got, "Location: launch.go:42")
 			assert.Contains(t, got, e.URL)

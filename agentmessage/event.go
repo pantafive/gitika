@@ -46,7 +46,7 @@ func Plain(e watch.Event) string {
 // Detailed is Codex's full text of one event, keeping source text separate from the transport metadata.
 func Detailed(e watch.Event) string {
 	var b strings.Builder
-	b.WriteString("### " + heading(e.Kind) + "\n\n")
+	b.WriteString("### " + heading(e) + "\n\n")
 	topicType := "Topic"
 	switch e.Topic.Type {
 	case watch.TopicPullRequest:
@@ -90,8 +90,8 @@ func Detailed(e watch.Event) string {
 	return b.String()
 }
 
-func heading(kind watch.Kind) string {
-	switch kind {
+func heading(e watch.Event) string {
+	switch e.Kind {
 	case watch.KindRevisionChanged:
 		return "Review context changed"
 	case watch.KindReviewDismissed:
@@ -111,6 +111,9 @@ func heading(kind watch.Kind) string {
 	case watch.KindReviewRequested:
 		return "Review requested"
 	case watch.KindCheckFailed:
+		if strings.HasSuffix(e.ID, ":CANCELLED") {
+			return "CI cancelled"
+		}
 		return "CI check failed"
 	case watch.KindChecksPassed:
 		return "CI checks passed"
@@ -144,7 +147,7 @@ func heading(kind watch.Kind) string {
 // Compact is Codex's short text of one event: its kind, summary and source link without quoted content.
 func Compact(e watch.Event) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s · %s", heading(e.Kind), e.Topic.String())
+	fmt.Fprintf(&b, "%s · %s", heading(e), e.Topic.String())
 	if e.Actor.IsKnown() {
 		fmt.Fprintf(&b, " · @%s", e.Actor.Login)
 	}
