@@ -168,15 +168,32 @@ func TestCLI_ReportsMissingClaude(t *testing.T) {
 
 func TestCLI_UnregisteredServerIsNoError(t *testing.T) {
 	const get = "/usr/local/bin/claude --bare mcp get gitika"
-	runner := &scriptedRunner{
-		outputs: map[string]string{get: `No MCP server named "gitika". Configured servers: jbcontext`},
-		fails:   map[string]bool{get: true},
+	for name, tt := range map[string]struct {
+		output, config string
+		isError        bool
+	}{
+		"2.1.112":                    {output: `No MCP server found with name: "gitika". No MCP servers are configured.`, config: `{"mcpServers":{}}`},
+		"2.1.358":                    {output: "No MCP server named \"gitika\". Run `claude mcp add` to add one.", config: `{"mcpServers":{"other":{}}}`},
+		"registered in a project":    {config: `{"projects":{"/Users/jane-doe/rocket":{"mcpServers":{"gitika":{}}}}}`},
+		"never started":              {},
+		"registered for the user":    {output: "Segmentation fault", config: `{"mcpServers":{"gitika":{}}}`, isError: true},
+		"registered for the home":    {output: "Segmentation fault", config: `{"projects":{"/Users/jane-doe":{"mcpServers":{"gitika":{}}}}}`, isError: true},
+		"configuration not readable": {output: "Unexpected token", config: `{"mcpServers":`, isError: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runner := &scriptedRunner{outputs: map[string]string{get: tt.output}, fails: map[string]bool{get: true}}
+			directory := t.TempDir()
+			cli := NewCLI("darwin", "/Users/jane-doe", func(name string) string { return map[string]string{"CLAUDE_CONFIG_DIR": directory}[name] }, runner.run)
+			cli.candidates, cli.isExecutable = []string{"/usr/local/bin/claude"}, func(string) bool { return true }
+			if tt.config != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(directory, ".claude.json"), []byte(tt.config), 0o600))
+			}
+
+			registration, err := cli.Registration(t.Context())
+
+			assert.Equal(t, tt.isError, err != nil)
+			assert.Equal(t, Registration{}, registration)
+			assert.True(t, slices.Contains(runner.calls, get))
+		})
 	}
-	cli := &CLI{candidates: []string{"/usr/local/bin/claude"}, isExecutable: func(string) bool { return true }, run: runner.run}
-
-	registration, err := cli.Registration(t.Context())
-
-	require.NoError(t, err)
-	assert.Equal(t, Registration{}, registration)
-	assert.True(t, slices.Contains(runner.calls, get))
 }

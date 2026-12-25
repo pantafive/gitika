@@ -3,7 +3,10 @@ package claudecode
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,16 +25,20 @@ type CLI struct {
 	lookPath     func(file string) (string, error)
 	shell        string
 	run          CommandRunner
+	home         string
+	// config is the file claude mcp add writes to.
+	config string
 }
 
 // Windows reports no execute bits and has no login shell to ask; there npm installs claude as claude.cmd.
 func NewCLI(goos, home string, getenv func(string) string, run CommandRunner) *CLI {
+	config := filepath.Join(cmp.Or(getenv("CLAUDE_CONFIG_DIR"), home), ".claude.json")
 	if goos == "windows" {
 		candidates := []string{filepath.Join(home, ".local", "bin", "claude.exe")}
 		if appData := getenv("APPDATA"); appData != "" {
 			candidates = append(candidates, filepath.Join(appData, "npm", "claude.cmd"))
 		}
-		return &CLI{candidates: candidates, isExecutable: isRegularFile, lookPath: exec.LookPath, run: run}
+		return &CLI{candidates: candidates, isExecutable: isRegularFile, lookPath: exec.LookPath, run: run, home: home, config: config}
 	}
 	return &CLI{
 		candidates: []string{
@@ -44,18 +51,42 @@ func NewCLI(goos, home string, getenv func(string) string, run CommandRunner) *C
 		lookPath:     exec.LookPath,
 		shell:        cmp.Or(getenv("SHELL"), defaultShell),
 		run:          run,
+		home:         home,
+		config:       config,
 	}
 }
 
 func (c *CLI) Registration(ctx context.Context) (Registration, error) {
 	output, err := c.metadata(ctx, "mcp", "get", mcpServerName)
-	if err != nil && strings.Contains(string(output), mcpNotRegistered) {
+	if err != nil && !errors.Is(err, ErrNotFound) && c.isServerAbsent() {
 		return Registration{}, nil
 	}
 	if err != nil {
 		return Registration{}, fmt.Errorf("claude mcp get: %w", err)
 	}
 	return parseRegistration(string(output)), nil
+}
+
+// isServerAbsent reads the configuration itself: claude mcp get exits alike for every failure, and what it prints of a
+// server it does not know differs between versions.
+func (c *CLI) isServerAbsent() bool {
+	content, err := os.ReadFile(c.config)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	type scope struct {
+		Servers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	var config struct {
+		scope
+		Projects map[string]scope `json:"projects"`
+	}
+	if err != nil || json.Unmarshal(content, &config) != nil {
+		return false
+	}
+	_, isUsers := config.Servers[mcpServerName]
+	_, isLocal := config.Projects[filepath.ToSlash(c.home)].Servers[mcpServerName]
+	return !isUsers && !isLocal
 }
 
 func (c *CLI) Register(ctx context.Context, executable string) error {

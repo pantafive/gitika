@@ -12,8 +12,6 @@ import (
 const (
 	mcpServerName = "gitika"
 	mcpSubcommand = "mcp"
-	// claude mcp get prints this when the server is not registered, and exits non-zero.
-	mcpNotRegistered = "No MCP server named"
 	// Used to find claude when the app's environment names no login shell.
 	defaultShell = "/bin/zsh"
 )
