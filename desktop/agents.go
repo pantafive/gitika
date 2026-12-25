@@ -355,6 +355,9 @@ func (w *agentWatch) catchUp(ctx context.Context, gaps []agentdelivery.Missed) {
 	for _, gap := range gaps {
 		catch := w.readMissed(ctx, gap)
 		w.recordUsage(catch.Usage)
+		if len(catch.Read) == 0 && !catch.RetryAt.IsZero() {
+			w.hub.RestCatchUp(gap, catch.RetryAt)
+		}
 		w.hub.FinishCatchUp(gap, catch.Events, catch.Read)
 	}
 	// What was just read is no longer missed: a restarted app would read it again and repeat it.

@@ -437,6 +437,15 @@ func (s *Connection) missed(now time.Time) map[forge.AccountID][]Missed {
 	return missed
 }
 
+// RestCatchUp has the next attempt begin once the forge's rate limit lets it: an attempt that read nothing because of
+// the limit is no failure to wait longer after.
+func (h *Hub) RestCatchUp(gap Missed, until time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	progress := gap.owner.catchUps[gap.Account]
+	progress.attempts, progress.after = max(progress.attempts-1, 0), until
+}
+
 // FinishCatchUp delivers what the read found to the session, under the same rules as Publish, and keeps the topics
 // it did not read for a later attempt. A session that went away or changed its pause meanwhile keeps the whole
 // gap, delivered to none, for its next connection.

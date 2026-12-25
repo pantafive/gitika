@@ -207,3 +207,47 @@ func TestAccountOutOfReachDoesNotHoldUpThePollsOfAnother(t *testing.T) {
 		assert.LessOrEqual(t, longest, 40*time.Second, "one hanging poll and the pause between polls")
 	})
 }
+
+// restingForge reads nothing a session missed until its rate limit has been reset three times, and fails once then.
+type restingForge struct {
+	stubWatcher
+	resets []time.Time
+	asked  []time.Time
+}
+
+func (f *restingForge) Since(_ context.Context, topics []watch.Topic, _ time.Time) (watch.Catch, error) {
+	now := time.Now()
+	f.asked = append(f.asked, now)
+	for _, reset := range f.resets {
+		if now.Before(reset) {
+			return watch.Catch{RetryAt: reset}, nil
+		}
+	}
+	if len(f.asked) == len(f.resets)+1 {
+		return watch.Catch{}, errors.New("server error")
+	}
+	return watch.Catch{Read: topics}, nil
+}
+
+func TestWhatASessionMissedIsAskedForWheneverTheRateLimitIsReset(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		noon := time.Now()
+		resets := []time.Time{noon.Add(40 * time.Second), noon.Add(100 * time.Second), noon.Add(160 * time.Second)}
+		gitlab := &restingForge{resets: resets}
+		agents := newAgentWatch(Dependencies{
+			Now: time.Now, FetchTimeout: 30 * time.Second, Logger: slog.New(slog.DiscardHandler),
+			Watcher: func(forge.Account, string) watch.Watcher { return gitlab },
+		}, func() []agentAccount { return []agentAccount{{account: forge.Account{ID: "jane-doe"}}} }, agentRules{}, func() {})
+		before := agents.hub.Connect("claude-code", "launch", func(watch.Event) {})
+		before.Watch(rocketTopic("jane-doe", 12))
+		before.Close()
+		agents.hub.Connect("claude-code", "launch", func(watch.Event) {})
+
+		go agents.run(t.Context())
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+
+		failed := resets[2]
+		assert.Equal(t, []time.Time{noon, resets[0], resets[1], failed, failed.Add(time.Minute)}, gitlab.asked, "a rest is no failure to wait longer after")
+	})
+}
