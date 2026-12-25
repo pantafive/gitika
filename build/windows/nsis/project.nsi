@@ -32,7 +32,8 @@ VIAddVersionKey "ProductName" "${INFO_PRODUCTNAME}"
 
 # Coding agents keep the program open too, and Windows neither replaces nor deletes an open one.
 !macro stopGitika
-    nsExec::Exec 'taskkill /F /IM ${PRODUCT_EXECUTABLE}'
+    # The full path, as a program of this name next to the installer would come first.
+    nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM ${PRODUCT_EXECUTABLE}'
     Pop $0
     Sleep 1000
 !macroend
@@ -67,8 +68,15 @@ Section "uninstall"
 
     RMDir /r "$LOCALAPPDATA\gitika"
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
-    # An update leaves the old program next to the new one while an agent still runs it.
-    Delete "$INSTDIR\${PRODUCT_EXECUTABLE}*"
+    # An agent may start the program again at any moment until it is gone.
+    ${For} $1 1 5
+        !insertmacro stopGitika
+        # An update leaves the old program next to the new one while an agent still runs it.
+        Delete "$INSTDIR\${PRODUCT_EXECUTABLE}*"
+        ${IfNot} ${FileExists} "$INSTDIR\${PRODUCT_EXECUTABLE}*"
+            ${Break}
+        ${EndIf}
+    ${Next}
     !insertmacro wails.deleteUninstaller
     RMDir "$INSTDIR"
 SectionEnd
