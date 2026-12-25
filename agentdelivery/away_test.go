@@ -39,7 +39,7 @@ func toRocketThread(sub *agentdelivery.Connection) error {
 	return nil
 }
 
-func TestEventsForAStoppedChatWakeItOnce(t *testing.T) {
+func TestEventsForAStoppedChatWakeIt(t *testing.T) {
 	at := &clock{now: subscribedAt}
 	hub := agentdelivery.NewHub(at.read)
 	stopChat(t, hub, toJane)
@@ -51,10 +51,71 @@ func TestEventsForAStoppedChatWakeItOnce(t *testing.T) {
 	require.Len(t, wakes, 1)
 	assert.Equal(t, assistantChat, wakes[0].Chat)
 	hub.FinishWake(wakes[0], nil)
-	at.now = at.now.Add(24 * time.Hour)
+	at.now = at.now.Add(20 * time.Minute)
 	hub.PublishMentions(janeOnGitHub, "jane-doe", []inbox.Notification{mention("9002", at.now)})
 
 	assert.Empty(t, hub.BeginWakes(), "the chat has yet to come back for the first event")
+}
+
+// wakesWithin runs the hub's clock and returns how long after its start each wake came; Orca accepts every one.
+func wakesWithin(hub *agentdelivery.Hub, at *clock, span time.Duration) []time.Duration {
+	var after []time.Duration
+	for start := at.now; at.now.Sub(start) < span; at.now = at.now.Add(time.Minute) {
+		for _, wake := range hub.BeginWakes() {
+			hub.FinishWake(wake, nil)
+			after = append(after, at.now.Sub(start))
+		}
+	}
+	return after
+}
+
+func TestLostStartIsTriedAgainWithGrowingPausesUpToALimit(t *testing.T) {
+	at := &clock{now: noon}
+	hub := agentdelivery.NewHub(at.read)
+	stopChat(t, hub, toJane).Keep(event("left", rocket))
+	at.now = noon.Add(time.Minute)
+
+	wakes := wakesWithin(hub, at, 30*24*time.Hour)
+
+	require.Len(t, wakes, 8, "a chat that can never start is left alone in the end")
+	assert.Equal(t, []time.Duration{0, 30 * time.Minute, 90 * time.Minute, 210 * time.Minute}, wakes[:4])
+	assert.False(t, hub.AwaitsWake())
+}
+
+func TestChatThatTookItsEventsIsWokenForNewOnesWithoutAGrownPause(t *testing.T) {
+	at := &clock{now: noon}
+	hub := agentdelivery.NewHub(at.read)
+	stopChat(t, hub, toJane, toRocketThread).Keep(event("left", rocket))
+	require.Len(t, wakesWithin(hub, at, 5*time.Hour), 4)
+	back := hub.Connect("claude-code", "secretary", func(watch.Event) {})
+	back.DeliverWaiting()
+	back.Close()
+
+	hub.Publish([]watch.Event{event("fresh", rocket)})
+
+	at.now = at.now.Add(time.Minute)
+	wakes := hub.BeginWakes()
+	require.Len(t, wakes, 1)
+	assert.Equal(t, 1, wakes[0].Attempt)
+}
+
+func TestReopenedChatIsWokenAgain(t *testing.T) {
+	at := &clock{now: noon}
+	hub := agentdelivery.NewHub(at.read)
+	stopChat(t, hub, toJane).Keep(event("left", rocket))
+	at.now = noon.Add(time.Minute)
+	wakes := hub.BeginWakes()
+	require.Len(t, wakes, 1)
+	hub.FinishWake(wakes[0], agentdelivery.ErrChatClosed)
+	at.now = noon.Add(10 * time.Minute)
+	wakes = hub.BeginWakes()
+	require.Len(t, wakes, 1)
+	hub.FinishWake(wakes[0], agentdelivery.ErrChatClosed)
+
+	stopChat(t, hub)
+	at.now = noon.Add(time.Hour)
+
+	assert.Len(t, hub.BeginWakes(), 1)
 }
 
 func TestChatThatCameBackGetsWhatWaitedOnce(t *testing.T) {
@@ -209,6 +270,13 @@ func TestClosedChatIsLeftAlone(t *testing.T) {
 	require.Len(t, wakes, 1)
 
 	hub.FinishWake(wakes[0], agentdelivery.ErrChatClosed)
+	assert.Empty(t, hub.Sessions(), "a closed chat is no problem to show")
+	at.now = noon.Add(3 * time.Minute)
+	assert.Empty(t, hub.BeginWakes(), "the second question waits some minutes")
+	at.now = noon.Add(10 * time.Minute)
+	wakes = hub.BeginWakes()
+	require.Len(t, wakes, 1)
+	hub.FinishWake(wakes[0], agentdelivery.ErrChatClosed)
 
 	at.now = noon.Add(24 * time.Hour)
 	assert.Empty(t, hub.BeginWakes())
@@ -218,17 +286,67 @@ func TestClosedChatIsLeftAlone(t *testing.T) {
 	assert.Equal(t, []string{"left"}, resumed.ids(), "the conversation can still be resumed outside Orca")
 }
 
-func TestStoppedChatIsWokenAfterTheAppRestarts(t *testing.T) {
+func TestChatThatOrcaMissedOnceIsWokenLater(t *testing.T) {
 	at := &clock{now: noon}
 	hub := agentdelivery.NewHub(at.read)
-	stopChat(t, hub, toJane, toRocketThread).Keep(event("left", rocket))
+	stopChat(t, hub, toJane).Keep(event("left", rocket))
+
+	for _, answer := range []error{
+		agentdelivery.ErrChatClosed, errors.New("Orca is not running"), agentdelivery.ErrChatClosed, nil,
+	} {
+		at.now = at.now.Add(10 * time.Minute)
+		wakes := hub.BeginWakes()
+		require.Len(t, wakes, 1)
+		assert.Equal(t, 1, wakes[0].Attempt, "the chat was not asked to start yet")
+		hub.FinishWake(wakes[0], answer)
+	}
+
+	assert.True(t, hub.AwaitsWake())
+}
+
+// restart saves the hub's sessions as the app does and restores them in a new hub.
+func restart(t *testing.T, hub *agentdelivery.Hub, at *clock) *agentdelivery.Hub {
+	t.Helper()
 	saved, err := json.Marshal(hub.RememberedSessions())
 	require.NoError(t, err)
 	var records []agentdelivery.RememberedSession
 	require.NoError(t, json.Unmarshal(saved, &records))
-
 	restarted := agentdelivery.NewHub(at.read)
 	require.NoError(t, restarted.RestoreSessions(records))
+	return restarted
+}
+
+func TestAppRestartsNeitherAddStartsNorShortenThePause(t *testing.T) {
+	at := &clock{now: noon}
+	hub := agentdelivery.NewHub(at.read)
+	stopChat(t, hub, toJane, toRocketThread).Keep(event("left", rocket))
+	at.now = noon.Add(time.Minute)
+
+	var wakes []time.Duration
+	for start := at.now; at.now.Sub(start) < 10*24*time.Hour; {
+		since := at.now.Sub(start)
+		for _, after := range wakesWithin(hub, at, 20*time.Minute) {
+			wakes = append(wakes, since+after)
+		}
+		hub = restart(t, hub, at)
+	}
+
+	require.Len(t, wakes, 8)
+	assert.Equal(t, []time.Duration{0, 30 * time.Minute, 90 * time.Minute, 210 * time.Minute}, wakes[:4])
+
+	hub.Connect("claude-code", "secretary", func(watch.Event) {}).DeliverWaiting()
+	stopChat(t, hub)
+	hub = restart(t, hub, at)
+	hub.Publish([]watch.Event{event("fresh", rocket)})
+	assert.Len(t, wakesWithin(hub, at, time.Hour), 2, "a chat that took its events starts anew")
+}
+
+func TestStoppedChatIsWokenAfterTheAppRestarts(t *testing.T) {
+	at := &clock{now: noon}
+	hub := agentdelivery.NewHub(at.read)
+	stopChat(t, hub, toJane, toRocketThread).Keep(event("left", rocket))
+
+	restarted := restart(t, hub, at)
 	assert.Empty(t, restarted.BeginWakes(), "a chat that runs reconnects first")
 	restarted.Publish([]watch.Event{event("left", rocket), event("fresh", rocket)})
 	at.now = noon.Add(time.Minute)
@@ -239,6 +357,20 @@ func TestStoppedChatIsWokenAfterTheAppRestarts(t *testing.T) {
 	var back recorder
 	restarted.Connect("claude-code", "secretary", back.deliver).DeliverWaiting()
 	assert.Equal(t, []string{"left", "fresh"}, back.ids())
+}
+
+func TestSessionSavedBeforeStartsWereCountedBeginsAtTheFirst(t *testing.T) {
+	at := &clock{now: noon}
+	hub := agentdelivery.NewHub(at.read)
+	require.NoError(t, hub.RestoreSessions([]agentdelivery.RememberedSession{{
+		Client: "claude-code", Session: "secretary", Chat: assistantChat, Waiting: []watch.Event{event("left", rocket)},
+		Addressed: []agentdelivery.RememberedAddressed{{Scope: watch.AddressedScope{Account: janeOnGitHub}, Since: noon}},
+	}}))
+	at.now = noon.Add(time.Minute)
+
+	wakes := hub.BeginWakes()
+	require.Len(t, wakes, 1)
+	assert.Equal(t, 1, wakes[0].Attempt)
 }
 
 func TestEventsKeptForASessionThatIsBackReachItAtOnce(t *testing.T) {

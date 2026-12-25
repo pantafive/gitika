@@ -246,6 +246,8 @@ func (w *agentWatch) startChat(ctx context.Context, wake agentdelivery.Wake) {
 	err := w.wakeChat(ctx, wake.Chat, wakeMessage)
 	if err != nil {
 		w.logger.Warn("waking an agent chat for its events", "chat", wake.Chat, "error", err)
+	} else {
+		w.logger.Info("asked an agent chat to start for its events", "chat", wake.Chat, "attempt", wake.Attempt)
 	}
 	w.hub.FinishWake(wake, err)
 }

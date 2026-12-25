@@ -15,11 +15,15 @@ import (
 )
 
 const (
-	chat     = "0f7a3a3e-1d5c-4c55-9a39-2f9e6c1f7b10"
-	openChat = `{"ok":true,"result":{"kind":"chat","places":[{"state":"done","workspace":"rocket"}]}}`
+	chat         = "0f7a3a3e-1d5c-4c55-9a39-2f9e6c1f7b10"
+	openChat     = `{"ok":true,"result":{"kind":"chat","places":[{"state":"done","workspace":"rocket"}]}}`
+	placeless    = `{"ok":true,"result":{"kind":"chat","places":[]}}`
+	bots         = `{"ok":true,"result":{"bots":[{"id":"bot-1","name":"Rocket"}]}}`
+	openBotChats = `{"ok":true,"result":{"chats":[{"id":"another"},{"id":"` + chat + `"}]}}`
+	accepted     = `{"ok":true,"result":{"status":"accepted"}}`
 )
 
-// scriptedOrca answers each command of `orca agent` with a text and records the arguments it ran with.
+// scriptedOrca answers each command of `orca agent` and `orca bot` with a text and records the arguments it ran with.
 type scriptedOrca struct {
 	answers map[string]string
 	runs    [][]string
@@ -31,7 +35,7 @@ func (o *scriptedOrca) run(_ context.Context, args ...string) ([]byte, error) {
 }
 
 func TestWakeSendsTheMessageToAnOpenChat(t *testing.T) {
-	command := &scriptedOrca{answers: map[string]string{"show": openChat, "send": `{"ok":true,"result":{"status":"accepted"}}`}}
+	command := &scriptedOrca{answers: map[string]string{"show": openChat, "send": accepted}}
 
 	require.NoError(t, orca.NewCLI(command.run).Wake(t.Context(), chat, "Gitika has $(new) --events"))
 
@@ -41,20 +45,61 @@ func TestWakeSendsTheMessageToAnOpenChat(t *testing.T) {
 	}, command.runs)
 }
 
+func TestWakeSendsTheMessageToAStoppedBotChatWithoutATab(t *testing.T) {
+	command := &scriptedOrca{answers: map[string]string{"show": placeless, "list": bots, "chats": openBotChats, "send": accepted}}
+
+	require.NoError(t, orca.NewCLI(command.run).Wake(t.Context(), chat, "Gitika has new events"))
+
+	assert.Equal(t, [][]string{
+		{"agent", "show", "orca_session_id:" + chat, "--json"},
+		{"bot", "list", "--json"},
+		{"bot", "chats", "--bot", "bot-1", "--json"},
+		{"agent", "send", "orca_session_id:" + chat, "Gitika has new events", "--json"},
+	}, command.runs)
+}
+
 func TestWakeLeavesAChatThatIsNotOpenAlone(t *testing.T) {
-	answers := map[string]string{
-		"closed":   `{"ok":true,"result":{"kind":"chat","places":[]}}`,
-		"unknown":  `{"ok":false,"error":{"code":"agent_unknown","message":"No agent"}}`,
-		"terminal": `{"ok":true,"result":{"kind":"terminal","places":[{"state":"done"}]}}`,
+	cases := map[string]map[string]string{
+		"closed":     {"show": placeless, "list": bots, "chats": `{"ok":true,"result":{"chats":[{"id":"another"}]}}`},
+		"older orca": {"show": placeless, "list": `{"ok":false,"error":{"code":"invalid_argument","message":"Unknown command: bot list"}}`},
+		"bot of a paired server": {
+			"show": placeless, "list": `{"ok":true,"result":{"bots":[{"id":"far-1","name":"Rocket","server":{"name":"octo"}}]}}`,
+			"chats": `{"ok":false,"error":{"code":"invalid_argument","message":"No bot named far-1"}}`,
+		},
+		"bots turned off": {
+			"show": placeless, "list": bots,
+			"chats": `{"ok":false,"error":{"code":"bots_disabled","message":"Bots are turned off"}}`,
+		},
+		"unknown":  {"show": `{"ok":false,"error":{"code":"agent_unknown","message":"No agent"}}`},
+		"terminal": {"show": `{"ok":true,"result":{"kind":"terminal","places":[{"state":"done"}]}}`},
 	}
-	for name, answer := range answers {
+	for name, answers := range cases {
 		t.Run(name, func(t *testing.T) {
-			command := &scriptedOrca{answers: map[string]string{"show": answer}}
+			command := &scriptedOrca{answers: answers}
 
 			err := orca.NewCLI(command.run).Wake(t.Context(), chat, "Gitika has new events")
 
 			require.ErrorIs(t, err, agentdelivery.ErrChatClosed)
-			assert.Len(t, command.runs, 1, "nothing is sent")
+			for _, run := range command.runs {
+				assert.NotContains(t, run, "send")
+			}
+		})
+	}
+}
+
+func TestWakeDoesNotTakeAChatForClosedWhenOrcaCannotListItsBots(t *testing.T) {
+	refused := `{"ok":false,"error":{"code":"runtime_unavailable","message":"Orca is not running"}}`
+	for name, answers := range map[string]map[string]string{
+		"bots":  {"show": placeless, "list": refused},
+		"chats": {"show": placeless, "list": bots, "chats": refused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			command := &scriptedOrca{answers: answers}
+
+			err := orca.NewCLI(command.run).Wake(t.Context(), chat, "Gitika has new events")
+
+			require.ErrorContains(t, err, "Orca is not running")
+			require.NotErrorIs(t, err, agentdelivery.ErrChatClosed)
 		})
 	}
 }
