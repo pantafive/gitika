@@ -32,6 +32,8 @@ const steps = {
       await row.getByRole("button", { name: "Connect", exact: true }).click();
       await row.getByText(/^(Connected|Needs approval)$/).waitFor({ timeout: 40000 });
     }
+    await page.getByRole("switch", { name: "Open at login" }).click();
+    await page.waitForTimeout(1000);
     await picture("window-agents");
   },
   async restarted() {

@@ -1,5 +1,5 @@
-"""A made-up GitHub Enterprise server for the end-to-end run. POST /e2e/comment adds a comment to the pull request and a
-mention in another issue."""
+"""A made-up GitHub Enterprise server for the end-to-end run. POST /e2e/comment adds a comment to the pull request and asks
+jane-doe for a review of another."""
 
 import json
 import sys
@@ -33,10 +33,21 @@ def pull_request():
     }
 
 
+def review_request():
+    return pull_request() | {
+        "number": 14, "title": "Swap the hissing valve", "url": f"{WEB}/octo-org/rocket/pull/14", "closedAt": None,
+        "repository": {"nameWithOwner": "octo-org/rocket"}, "assignees": {"nodes": [], "pageInfo": {"hasNextPage": False}},
+        "reviewDecision": "REVIEW_REQUIRED", "viewerLatestReviewRequest": {"id": "RR_1"},
+        "reviewRequests": {"nodes": [{"id": "RR_1", "requestedReviewer": {"__typename": "User", "login": "jane-doe"}}], "pageInfo": {"hasNextPage": False}},
+    }
+
+
 def answer(request):
     query, variables = request["query"], request.get("variables", {})
     data = {"rateLimit": RATE_LIMIT}
     empty = {"issueCount": 0, "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
+    if "review-requested:@me" in json.dumps(variables) and comments:
+        return data | {"search": empty | {"issueCount": 1, "nodes": [review_request()]}}
     if "search(" in query:
         return data | {name: empty for name in ("search", "s0", "s1", "s2")}
     for index in range(sum(name.startswith("n") for name in variables)):
@@ -64,7 +75,7 @@ class Handler(BaseHTTPRequestHandler):
                 notification(12, "Fix launch sequence", "PullRequest", "review_requested"),
                 notification(3, "Launch aborts at T-1", "Issue", "mention"),
             ]
-            return self.reply(listed + [notification(14, "Valve hisses", "Issue", "mention")] * bool(comments))
+            return self.reply(listed + [notification(14, "Swap the hissing valve", "PullRequest", "review_requested")] * bool(comments))
         if path.startswith("/repos/octo-org/rocket/"):
             number = path.rsplit("/", 1)[-1]
             return self.reply({
