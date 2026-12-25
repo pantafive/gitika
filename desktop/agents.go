@@ -34,9 +34,6 @@ const (
 	agentPollInterval = 10 * time.Second
 	// An account with little of its budget left, or refused for a rate limit, is polled this rarely until it recovers.
 	agentSlowPollInterval = 30 * time.Second
-	// A session that goes away may not have been polled for up to a poll; the events it was given before are
-	// delivered once anyway.
-	missedOverlap = 2 * agentSlowPollInterval
 )
 
 // wakeMessage starts a turn in a stopped chat, at whose end its session's hook hands the events over. It has none of
@@ -360,7 +357,7 @@ func (w *agentWatch) readMissed(ctx context.Context, gap agentdelivery.Missed) w
 	}
 	readCtx, cancel := context.WithTimeout(ctx, w.timeout)
 	defer cancel()
-	catch, err := w.watcherFor(accounts[i]).Since(readCtx, gap.Topics, gap.Since.Add(-missedOverlap))
+	catch, err := w.watcherFor(accounts[i]).Since(readCtx, gap.Topics, gap.Since.Add(-agentdelivery.MissedOverlap))
 	if err != nil {
 		w.logger.Warn("reading what a resumed session missed failed", "account", gap.Account, "error", err)
 	}

@@ -117,7 +117,7 @@ func (w *agentWatch) readAuthor(ctx context.Context, scan agentdelivery.AuthorSc
 	defer cancel()
 	openedSince := scan.MissedSince
 	if !openedSince.IsZero() {
-		openedSince = openedSince.Add(-missedOverlap)
+		openedSince = openedSince.Add(-agentdelivery.MissedOverlap)
 	}
 	read, err := reader.ReadAuthor(pollCtx, scan.Scope, scan.Previous, openedSince)
 	if !w.accountCurrent(scan.Scope.Account, credential) {

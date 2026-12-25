@@ -74,13 +74,14 @@ type subscriptionState struct {
 	unread   map[watch.Topic]time.Time
 	catchUps map[forge.AccountID]*catchUp
 	// departures counts the times the session went away, so a read begun before the latest one is not trusted.
-	departures    uint64
-	authors       []*authorState
-	repositories  []*repositoryState
-	addressed     []*addressedState
-	connectedAt   time.Time
-	policy        watch.Policy
-	delivered     map[string]struct{}
+	departures   uint64
+	authors      []*authorState
+	repositories []*repositoryState
+	addressed    []*addressedState
+	connectedAt  time.Time
+	policy       watch.Policy
+	// delivered are the events by ID, for the read of what the session missed; zero until one is handed over.
+	delivered     map[string]DeliveredEvent
 	deliveryError string
 	droppedEvents int
 	// waiting are the events kept for the session's next connection.
@@ -101,7 +102,7 @@ func NewHub(now func() time.Time) *Hub {
 
 func newSubscriptionState(connectedAt time.Time) *subscriptionState {
 	return &subscriptionState{
-		connectedAt: connectedAt, delivered: map[string]struct{}{},
+		connectedAt: connectedAt, delivered: map[string]DeliveredEvent{},
 		unread: map[watch.Topic]time.Time{}, catchUps: map[forge.AccountID]*catchUp{},
 	}
 }
@@ -255,6 +256,9 @@ func (h *Hub) deliverAll(deliveries []delivery) {
 			continue
 		}
 		d.deliver(d.event)
+		h.mu.Lock()
+		d.owner.delivered[d.event.ID] = deliveredAt(h.now(), d.event)
+		h.mu.Unlock()
 	}
 }
 
@@ -326,7 +330,7 @@ func (s *Connection) admits(e watch.Event) bool {
 	if _, seen := s.delivered[e.ID]; seen {
 		return false
 	}
-	s.delivered[e.ID] = struct{}{}
+	s.delivered[e.ID] = DeliveredEvent{}
 	return !s.paused && s.policy.Accepts(e)
 }
 

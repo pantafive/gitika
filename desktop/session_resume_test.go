@@ -209,6 +209,41 @@ func TestEventsNoHookTookSurviveAnAppRestart(t *testing.T) {
 	assert.Contains(t, takeHookEvents(t, directory, claudeSession), held.URL)
 }
 
+func TestEventTakenBeforeTheQuitIsNotGivenAgainAfterTheRestart(t *testing.T) {
+	directory := shortTempDir(t)
+	path := socketPath(t)
+	watcher := newWatcher()
+	given := setup{
+		now: time.Now, settings: withAccounts(janeOnGitHub), agentSocket: path, agentSessionsDirectory: directory,
+		agentSessions: settings.NewAgentSessionFile(filepath.Join(t.TempDir(), "agent-sessions.json")), watcher: watcher,
+		tokens:    map[forge.AccountID]string{janeOnGitHub.ID: "ghp-example"},
+		providers: map[forge.AccountID]*fakeProvider{janeOnGitHub.ID: newProvider()},
+	}
+	first := newHarness(t, given)
+	first.start(t)
+	first.awaitState(t, isSettled)
+	session := startAgentMCP(t, path, "claude-code", agentmcp.Options{Session: claudeSession})
+	require.False(t, session.tool(t, "watch", map[string]any{"urls": []string{rocketURL}}).IsError)
+	taken := watch.Event{ID: "taken", Kind: watch.KindComment, Topic: rocketPullRequest, Summary: "commented", URL: rocketURL + "#taken", At: time.Now()}
+	first.publishHookEvent(t, watcher, taken, 1200)
+	require.Contains(t, takeHookEvents(t, directory, claudeSession), taken.URL)
+
+	first.stop()
+	session.stop()
+	missed := watch.Event{ID: "missed", Kind: watch.KindComment, Topic: rocketPullRequest, Summary: "commented", URL: rocketURL + "#missed", At: time.Now()}
+	restartedWatcher := newWatcher()
+	restartedWatcher.missed = []watch.Event{taken, missed}
+	given.watcher = restartedWatcher
+	current := newHarness(t, given)
+	current.start(t)
+	startAgentMCP(t, path, "claude-code", agentmcp.Options{Session: claudeSession})
+	current.awaitState(t, watchesRocket)
+
+	output := takeHookEvents(t, directory, claudeSession)
+	assert.Contains(t, output, missed.URL)
+	assert.NotContains(t, output, taken.URL)
+}
+
 func TestSessionThatUnwatchedEverythingIsForgotten(t *testing.T) {
 	directory := shortTempDir(t)
 	path := socketPath(t)

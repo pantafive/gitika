@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -27,7 +28,7 @@ type sessionMailboxes struct {
 	logger *slog.Logger
 	slots  map[mailboxKey]*sessionMailbox
 	closed bool
-	// left are the events no hook had taken when close ended the mailboxes.
+	// left are the events no hook had taken when close ended the mailboxes, and those that came later.
 	left map[mailboxKey][]watch.Event
 }
 
@@ -171,7 +172,12 @@ func (slot *sessionMailbox) reportDelivery(problem string, dropped int) {
 func (m *sessionMailboxes) push(slot *sessionMailbox, subscription *agentdelivery.Connection, entry hookmailbox.Entry) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if slot != nil && m.slots[slot.key] == slot && slot.refs > 0 && slot.mailbox != nil && !subscription.Paused() {
+	if slot == nil || subscription.Paused() {
+		return
+	}
+	if m.closed {
+		m.left[slot.key] = append(m.left[slot.key], entry.Event)
+	} else if m.slots[slot.key] == slot && slot.refs > 0 && slot.mailbox != nil {
 		slot.mailbox.Push(entry)
 	}
 }
@@ -201,7 +207,7 @@ func (m *sessionMailboxes) undelivered() map[mailboxKey][]watch.Event {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return m.left
+		return maps.Clone(m.left)
 	}
 	waiting := make(map[mailboxKey][]watch.Event, len(m.slots))
 	for key, slot := range m.slots {
