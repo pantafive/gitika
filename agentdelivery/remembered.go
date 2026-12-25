@@ -34,6 +34,9 @@ type RememberedSession struct {
 	Waiting []watch.Event `json:"waiting,omitempty"`
 	// Chat is the Orca chat the session runs in.
 	Chat string `json:"chat,omitempty"`
+	// Wakes counts how often the chat was asked to start for the waiting events, and WakeAfter is when it may next be.
+	Wakes     int       `json:"wakes,omitempty"`
+	WakeAfter time.Time `json:"wakeAfter,omitzero"`
 }
 
 type UnreadTopic struct {
@@ -169,6 +172,7 @@ func (h *Hub) stateFrom(record RememberedSession) (*subscriptionState, error) {
 	state := newSubscriptionState(time.Time{})
 	state.paused = h.pauses[SessionPause{Client: record.Client, Session: record.Session}]
 	state.chat, state.waiting = record.Chat, slices.Clone(record.Waiting)
+	state.wakes, state.wakeAfter = record.Wakes, record.WakeAfter
 	for _, e := range record.Waiting {
 		state.delivered[e.ID] = struct{}{}
 	}
@@ -236,7 +240,7 @@ func (s *Connection) rememberLocked() RememberedSession {
 	record := RememberedSession{
 		Client: s.client, Session: s.session,
 		Topics: snapshot.Topics, Excluded: snapshot.Excluded, Filters: snapshot.Filters,
-		Chat: s.chat, Waiting: slices.Clone(s.waiting),
+		Chat: s.chat, Waiting: slices.Clone(s.waiting), Wakes: s.wakes, WakeAfter: s.wakeAfter,
 	}
 	for _, watched := range s.allWatched() {
 		if since, isUnread := s.unreadSince(watched.Topic); isUnread {
@@ -301,7 +305,7 @@ func (s *Connection) resumeLocked() {
 		standIn := h.subs[i]
 		h.subs = slices.Delete(h.subs, i, i+1)
 		standIn.closed = true
-		standIn.wakeAsked, standIn.deliveryError = false, ""
+		standIn.deliveryError = ""
 		s.subscriptionState = standIn.subscriptionState
 	} else {
 		dormant := h.dormant[key]

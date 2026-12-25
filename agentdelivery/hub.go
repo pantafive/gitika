@@ -58,6 +58,8 @@ type Connection struct {
 	closed bool
 	// isStandIn marks the hub's own connection of a session whose chat is stopped.
 	isStandIn bool
+	// seemsClosed holds for a stand-in whose chat Orca last called closed.
+	seemsClosed bool
 }
 
 type subscriptionState struct {
@@ -83,10 +85,10 @@ type subscriptionState struct {
 	droppedEvents int
 	// waiting are the events kept for the session's next connection.
 	waiting []watch.Event
-	// chat is the Orca chat the session runs in; empty outside Orca. wakeAsked is set from asking it to start until
-	// the session is back, and wakeAfter is when it may next be asked.
+	// chat is the Orca chat the session runs in; empty outside Orca. wakes counts how often it was asked to start for
+	// the events that wait, and wakeAfter is when it may next be asked.
 	chat      string
-	wakeAsked bool
+	wakes     int
 	wakeAfter time.Time
 }
 

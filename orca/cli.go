@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/pantafive/gitika/agentdelivery"
@@ -20,6 +21,7 @@ const (
 	addressPrefix = "orca_session_id:"
 	wakeTimeout   = 30 * time.Second
 	unknownAgent  = "agent_unknown"
+	botsDisabled  = "bots_disabled"
 )
 
 // CommandRunner runs the orca command and returns what it printed, also when it failed.
@@ -42,19 +44,58 @@ func (c *CLI) Wake(ctx context.Context, chat, message string) error {
 		Kind   string            `json:"kind"`
 		Places []json.RawMessage `json:"places"`
 	}
-	if err := c.call(ctx, &agent, "show", addressPrefix+chat); err != nil {
+	if err := c.call(ctx, &agent, "agent", "show", addressPrefix+chat); err != nil {
 		return err
 	}
 	// An agent in a terminal takes no messages.
-	if agent.Kind != "chat" || len(agent.Places) == 0 {
+	if agent.Kind != "chat" {
 		return agentdelivery.ErrChatClosed
 	}
+	if len(agent.Places) == 0 {
+		if err := c.findOpenBotChat(ctx, chat); err != nil {
+			return err
+		}
+	}
 	var receipt json.RawMessage
-	return c.call(ctx, &receipt, "send", addressPrefix+chat, message)
+	return c.call(ctx, &receipt, "agent", "send", addressPrefix+chat, message)
 }
 
-func (c *CLI) call(ctx context.Context, result any, command string, args ...string) error {
-	output, runErr := c.run(ctx, append(append([]string{"agent", command}, args...), "--json")...)
+// findOpenBotChat looks for the chat among those of Orca's bots, which Orca lists while they are open. A bot's chat
+// needs no tab, and without one Orca names no place for it while its process is stopped, just as for a closed chat.
+func (c *CLI) findOpenBotChat(ctx context.Context, chat string) error {
+	var known struct {
+		Bots []struct {
+			ID     string `json:"id"`
+			Server any    `json:"server"`
+		} `json:"bots"`
+	}
+	if err := c.call(ctx, &known, "bot", "list"); err != nil {
+		return err
+	}
+	for _, bot := range known.Bots {
+		// A bot of a paired server runs its chats there, and Orca lists only those of this computer.
+		if bot.Server != nil {
+			continue
+		}
+		var listed struct {
+			Chats []struct {
+				ID string `json:"id"`
+			} `json:"chats"`
+		}
+		if err := c.call(ctx, &listed, "bot", "chats", "--bot", bot.ID); err != nil {
+			return err
+		}
+		for _, listedChat := range listed.Chats {
+			if listedChat.ID == chat {
+				return nil
+			}
+		}
+	}
+	return agentdelivery.ErrChatClosed
+}
+
+func (c *CLI) call(ctx context.Context, result any, group, command string, args ...string) error {
+	output, runErr := c.run(ctx, append(append([]string{group, command}, args...), "--json")...)
 	var answer struct {
 		Result json.RawMessage `json:"result"`
 		Error  struct {
@@ -64,17 +105,19 @@ func (c *CLI) call(ctx context.Context, result any, command string, args ...stri
 	}
 	err := json.Unmarshal(output, &answer)
 	switch {
-	case answer.Error.Code == unknownAgent:
+	// Without bots, in an older Orca or turned off, no chat of theirs can be open.
+	case answer.Error.Code == unknownAgent, answer.Error.Code == botsDisabled,
+		strings.HasPrefix(answer.Error.Message, "Unknown command: bot"):
 		return agentdelivery.ErrChatClosed
 	case answer.Error.Message != "":
-		return fmt.Errorf("orca agent %s: %s", command, answer.Error.Message)
+		return fmt.Errorf("orca %s %s: %s", group, command, answer.Error.Message)
 	case runErr != nil:
-		return fmt.Errorf("orca agent %s: %w", command, runErr)
+		return fmt.Errorf("orca %s %s: %w", group, command, runErr)
 	case err != nil:
-		return fmt.Errorf("orca agent %s: reading its answer: %w", command, err)
+		return fmt.Errorf("orca %s %s: reading its answer: %w", group, command, err)
 	}
 	if err := json.Unmarshal(answer.Result, result); err != nil {
-		return fmt.Errorf("orca agent %s: reading its answer: %w", command, err)
+		return fmt.Errorf("orca %s %s: reading its answer: %w", group, command, err)
 	}
 	return nil
 }
