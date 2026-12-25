@@ -71,7 +71,8 @@ func (c *Client) Viewer(ctx context.Context) (string, error) {
 
 // Notifications lists the pending to-dos created since the checkpoint. GitLab has no date filter for to-dos and lists
 // them newest first, so paging stops at the first one stored already or older than the checkpoint; the page cap
-// only cuts short a first refresh with more than a week's backlog, whose oldest to-dos are left out.
+// only cuts short a first refresh with more than a week's backlog, whose oldest to-dos are left out. A stored to-do of
+// an issue that is confidential now is listed again, since the issue may have become so after it was stored.
 func (c *Client) Notifications(ctx context.Context, checkpoint inbox.Checkpoint) ([]inbox.Notification, error) {
 	query := url.Values{
 		"state":    {todoPending},
@@ -85,15 +86,17 @@ func (c *Client) Notifications(ctx context.Context, checkpoint inbox.Checkpoint)
 		if err != nil {
 			return nil, err
 		}
+		hasOlder := false
 		for _, t := range page {
 			notification := t.notification(c.account.ID)
-			if checkpoint.Has(notification) || notification.UpdatedAt.Before(checkpoint.Since) {
-				return notifications, c.markInternal(ctx, notifications)
+			isStored := checkpoint.Has(notification)
+			hasOlder = hasOlder || isStored || notification.UpdatedAt.Before(checkpoint.Since)
+			if !hasOlder || isStored && notification.Confidential {
+				notifications = append(notifications, notification)
 			}
-			notifications = append(notifications, notification)
 		}
 		next := header.Get("X-Next-Page")
-		if next == "" {
+		if hasOlder || next == "" {
 			break
 		}
 		query.Set("page", next)
@@ -106,7 +109,7 @@ func (c *Client) markInternal(ctx context.Context, notifications []inbox.Notific
 	for batch := range slices.Chunk(notifications, noteBatchSize) {
 		var query strings.Builder
 		for i, n := range batch {
-			if _, note, isNote := strings.Cut(n.URL, "#note_"); isNote {
+			if _, note, isNote := strings.Cut(n.URL, "#note_"); isNote && !n.Confidential {
 				fmt.Fprintf(&query, "n%d: note(id: %q) { internal }\n", i, "gid://gitlab/Note/"+note)
 			}
 		}
@@ -119,7 +122,7 @@ func (c *Client) markInternal(ctx context.Context, notifications []inbox.Notific
 		}
 		for i := range batch {
 			if note := data["n"+strconv.Itoa(i)]; note != nil {
-				batch[i].Confidential = batch[i].Confidential || note.Internal
+				batch[i].Confidential = note.Internal
 			}
 		}
 	}

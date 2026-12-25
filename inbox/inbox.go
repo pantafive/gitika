@@ -206,6 +206,7 @@ func (r Record) refreshed(fresh Notification) Record {
 	}
 	notification.Read = notification.Read || fresh.Read
 	notification.Checks, notification.ClosedAt = fresh.Checks, fresh.ClosedAt
+	notification.Confidential = notification.Confidential || fresh.Confidential
 	if fresh.Author.IsKnown() {
 		notification.Author = fresh.Author
 	}

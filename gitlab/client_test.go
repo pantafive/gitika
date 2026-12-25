@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -828,6 +829,26 @@ func TestNotificationsTellAMentionInAConfidentialIssue(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	assert.True(t, items[0].Confidential, "the note itself is not an internal one")
+}
+
+func TestAStoredToDoTellsThatItsIssueBecameConfidential(t *testing.T) {
+	stored := strings.Replace(todoJSON(1, "mentioned", "Issue", "jane-doe"), "/merge_requests/5", "/issues/5#note_43", 1)
+	routes := serveTodos(t, "["+stored+"]")
+	routes["POST /api/graphql"] = func(w http.ResponseWriter, _ *http.Request) { writeBody(t, w, `{"data":{"n0":{"internal":false}}}`) }
+	box := inbox.New(testAccount)
+	now := time.Date(2026, 10, 12, 10, 0, 0, 0, time.UTC)
+	read := func() inbox.Sync {
+		items, err := newForge(t, routes).Notifications(t.Context(), box.Checkpoint(now))
+		require.NoError(t, err)
+		return box.Sync(items, now)
+	}
+	require.Len(t, read().Arrivals, 1)
+	require.False(t, box.Records()[0].Notification.Confidential)
+
+	maps.Copy(routes, serveTodos(t, "["+strings.Replace(stored, `"iid": 5`, `"iid": 5, "confidential": true`, 1)+"]"))
+
+	assert.Empty(t, read().Arrivals, "it is no news")
+	assert.True(t, box.Records()[0].Notification.Confidential)
 }
 
 func TestATitleInPlaceOfANoteIsNotAComment(t *testing.T) {
