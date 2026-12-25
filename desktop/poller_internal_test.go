@@ -33,10 +33,11 @@ func (c *failingCredentials) Credential(forge.AccountID) (signin.Credential, err
 
 func TestAPersonWhoKeepsTheKeychainLockedIsAskedAgainOnlyForARefreshOfTheirOwn(t *testing.T) {
 	for name, tt := range map[string]struct {
-		err  error
-		want int
+		err      error
+		want     int
+		isLocked bool
 	}{
-		"kept locked": {err: settings.ErrKeychainLocked, want: 1},
+		"kept locked": {err: settings.ErrKeychainLocked, want: 1, isLocked: true},
 		"unreadable":  {err: errors.New("no answer"), want: 6},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -52,6 +53,7 @@ func TestAPersonWhoKeepsTheKeychainLockedIsAskedAgainOnlyForARefreshOfTheirOwn(t
 				time.Sleep(5*accountPollInterval + time.Second)
 				synctest.Wait()
 				assert.Equal(t, tt.want, tokens.reads)
+				assert.Equal(t, tt.isLocked, service.accounts[0].status(time.Now()).IsKeychainLocked)
 
 				service.Refresh()
 				synctest.Wait()
