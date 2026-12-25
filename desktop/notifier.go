@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -78,6 +80,11 @@ func (n *SystemNotifier) Send(alert Alert) error {
 		Subtitle: alert.Subtitle,
 		Body:     alert.Body,
 		ThreadID: alert.ThreadID,
+	}
+	if runtime.GOOS == "windows" {
+		// Wails leaves the subtitle out there, and the group in a form that makes Windows show "New notification".
+		options.ThreadID = ""
+		options.Body = strings.Trim(alert.Subtitle+"\n"+alert.Body, "\n")
 	}
 	if alert.URL != "" {
 		options.Data = map[string]any{alertURLKey: alert.URL}
