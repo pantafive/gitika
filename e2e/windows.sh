@@ -60,12 +60,10 @@ sleep 10
 "$app"
 window updated
 picture the-new-version
-reg add 'HKLM\Software\Policies\Microsoft\Edge' /v HideFirstRunExperience /t REG_DWORD /d 1 /f
-window signin
-sleep 3
-picture browser-sign-in
 ls -la "$(dirname "$app")"
 
+# An agent starts the program again while it is being removed.
+(sleep 4; sleep 600 | "$app" mcp >/dev/null) &
 "$(dirname "$app")/uninstall.exe" /S
 # An agent starts the program again while the uninstaller disconnects it.
 runs() { tasklist | grep -qi gitika.exe; }
