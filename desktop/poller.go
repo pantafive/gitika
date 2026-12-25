@@ -153,7 +153,7 @@ func (s *Service) planBanners(target *connectedAccount, news pollNews) []Alert {
 		attention.PlanInbox([]attention.InboxBatch{news.arrived}, s.book.filter.Decide), news.needs, news.arrivals, news.notified,
 	)
 	alerts := inboxAlerts(banners.Inbox, language)
-	alerts = append(alerts, planNeedsAlerts(banners.Needs, s.deps.Now(), language)...)
+	alerts = append(alerts, planNeedsAlerts(banners.Needs, target.workSyncedAt, language)...)
 	return append(alerts, planDiscussionAlerts(banners.Discussions, language)...)
 }
 
@@ -185,16 +185,11 @@ func (s *Service) fetchWork(job fetchJob, source attention.WorkSource, fresh []i
 				s.deps.Logger.Warn("work not fetched", "account", job.target.account.ID, "error", err)
 			}
 			job.target.workProblem = describeForgeError(err)
-			partial, isPartial := errors.AsType[*attention.PartialError](err)
-			if !isPartial {
-				return
-			}
-			work = partial.Complete(work, job.target.work)
-		} else {
-			job.target.workProblem = nil
-			job.target.workSyncedAt = s.deps.Now()
+			return
 		}
 		job.target.work = work
+		job.target.workProblem = nil
+		job.target.workSyncedAt = s.deps.Now()
 		isSkipGone = job.target.settleSkips(s.book.filter.Decide, s.deps.Now())
 		// A card a rule hid since the last refresh did not leave Needs you: it was put away.
 		_, hidden := attention.Shown(work, s.book.filter.Decide)
@@ -202,7 +197,7 @@ func (s *Service) fetchWork(job fetchJob, source attention.WorkSource, fresh []i
 		attended, discussions := job.target.attended(s.book.filter.Decide)
 		// Observed with banners off too, so switching them on raises no backlog.
 		plan = job.target.needs.Observe(job.target.account, attended, discussions, s.agentAttention.agents[job.target.account.ID])
-		job.target.departures = keepDepartures(job.target.departures, plan.Leaves, s.deps.Now())
+		job.target.departures = keepDepartures(job.target.departures, plan.Leaves, job.target.workSyncedAt)
 	})
 	if isHeld && err == nil {
 		s.agents.publishRequests(job.target.account, work, s.deps.Now())

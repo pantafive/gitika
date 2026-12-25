@@ -203,9 +203,6 @@ func (c *Client) doRequest(req *http.Request, read func(*http.Response) error) (
 	return read(resp)
 }
 
-// refusal is an answer that repeating the request does not change.
-type refusal struct{ error }
-
 func statusError(resp *http.Response) error {
 	body, err := io.ReadAll(io.LimitReader(resp.Body, errorBodySize))
 	if err != nil {
@@ -215,11 +212,7 @@ func statusError(resp *http.Response) error {
 	if strings.Contains(said, "insufficient_scope") || strings.Contains(said, "insufficient_granular_scope") {
 		return fmt.Errorf("status %s: %s: %w", resp.Status, said, forge.ErrMissingScope)
 	}
-	err = fmt.Errorf("status %s: %s", resp.Status, said)
-	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusForbidden {
-		return refusal{err}
-	}
-	return err
+	return fmt.Errorf("status %s: %s", resp.Status, said)
 }
 
 // To-dos have no read state: the only transition is done.
