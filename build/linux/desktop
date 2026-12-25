@@ -2,10 +2,9 @@
 Version=1.0
 Name=Gitika
 Comment=Tray app for GitHub and GitLab notifications with flexible filters
-# The Exec line includes %u to pass the URL to the application
-Exec=/usr/local/bin/gitika %u
+Exec=/usr/bin/gitika
 Terminal=false
 Type=Application
 Icon=gitika
-Categories=Utility;
+Categories=Development;
 StartupWMClass=gitika
