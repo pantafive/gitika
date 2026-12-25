@@ -185,23 +185,53 @@ func TestAppThatStopsWhileHandingOverWhatWasMissedGivesTheRestInItsNextRun(t *te
 	assert.Equal(t, []string{"second"}, after.ids())
 }
 
-func TestSessionThatLeavesWhileItIsGivenWhatItMissedKeepsTheGapUnread(t *testing.T) {
-	at := &clock{now: noon}
-	hub := agentdelivery.NewHub(at.read)
-	before := hub.Connect("claude-code", "session-1", func(watch.Event) {})
-	before.Watch(watched(rocket, "Rocket"))
-	before.Close()
-	at.now = noon.Add(time.Hour)
-	var back *agentdelivery.Connection
-	back = hub.Connect("claude-code", "session-1", func(watch.Event) { back.Close() })
-	gaps := hub.BeginCatchUps()
-	require.Len(t, gaps, 1)
-	hub.FinishCatchUp(gaps[0], []watch.Event{dated("found", at.now)}, gaps[0].Topics)
+func TestSessionThatLeavesWhileItIsGivenWhatItMissedGetsTheRestOnItsReturn(t *testing.T) {
+	missed := []watch.Event{dated("1", noon), dated("2", noon), dated("3", noon), dated("4", noon), dated("5", noon)}
+	for name, prepare := range map[string]func(*testing.T, *agentdelivery.Connection){
+		"its chat stays open": func(*testing.T, *agentdelivery.Connection) {},
+		"its chat is stopped and has a stand-in": func(t *testing.T, session *agentdelivery.Connection) {
+			t.Helper()
+			session.SetChat("chat-1")
+			_, err := session.WatchRepository(rocketScope(t), false, &watch.RepositoryMarks{})
+			require.NoError(t, err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			at := &clock{now: noon}
+			hub := agentdelivery.NewHub(at.read)
+			before := hub.Connect("claude-code", "session-1", func(watch.Event) {})
+			before.Watch(watched(rocket, "Rocket"))
+			before.Close()
+			at.now = noon.Add(time.Hour)
+			var given recorder
+			var leaving *agentdelivery.Connection
+			hasLeft := false
+			leaving = hub.Connect("claude-code", "session-1", func(e watch.Event) {
+				if hasLeft {
+					return // the mailbox of a closed connection drops what comes
+				}
+				given.deliver(e)
+				if e.ID == "2" {
+					hasLeft = true
+					leaving.Close()
+				}
+			})
+			prepare(t, leaving)
+			readMissed(hub, missed)
 
-	at.now = noon.Add(2 * time.Hour)
-	hub.Connect("claude-code", "session-1", func(watch.Event) {})
+			at.now = noon.Add(2 * time.Hour)
+			hub.Connect("claude-code", "session-1", given.deliver).DeliverWaiting()
+			readMissed(hub, missed)
 
-	require.Len(t, hub.BeginCatchUps(), 1)
+			assert.Equal(t, []string{"1", "2", "3", "4", "5"}, given.ids())
+		})
+	}
+}
+
+func readMissed(hub *agentdelivery.Hub, missed []watch.Event) {
+	for _, gap := range hub.BeginCatchUps() {
+		hub.FinishCatchUp(gap, missed, gap.Topics)
+	}
 }
 
 func TestIncompleteCatchUpRetriesOnlyUnreadTopicsWithBackoff(t *testing.T) {
