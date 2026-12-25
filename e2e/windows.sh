@@ -5,11 +5,15 @@ app=$1 pictures=$2
 here=$(dirname "$0")
 forge=http://127.0.0.1:18081
 mkdir -p "$pictures"
-export WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222 PYTHONIOENCODING=utf-8
+pictures=$(realpath "$pictures")
+export PYTHONIOENCODING=utf-8 MSYS2_ARG_CONV_EXCL='*'
+for root in HKCU HKLM; do
+  reg add "$root\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments" /v gitika.exe /d --remote-debugging-port=9222 /f
+done
 
-picture() { powershell -NoProfile -File "$here/screen.ps1" "$(cygpath -w "$pictures/$1.png")"; }
+picture() { powershell -NoProfile -File "$(cygpath -m "$here/screen.ps1")" "$(cygpath -w "$pictures/$1.png")"; }
 launch() { "$app" >>"$pictures/app.log" 2>&1 & running=$!; sleep 8; }
-window() { node "$here/window.js" 9222 "$1" "$pictures" "$forge" || failed=1; }
+window() { node "$here/window.js" 9222 "$1" "$(cygpath -m "$pictures")" "$forge" || failed=1; }
 
 failed=0
 python "$here/forge.py" 18081 >"$pictures/forge.log" 2>&1 &
@@ -22,8 +26,8 @@ sleep 3
 picture second-launch-opens-the-window
 window account
 picture account-added
-cmdkey //list | grep -i -A3 gitika
-taskkill //F //IM gitika.exe
+cmdkey /list | grep -i -A3 gitika
+taskkill /F /IM gitika.exe
 launch
 "$app"
 window restarted
@@ -32,7 +36,7 @@ picture agents-connected
 cp ~/.claude/settings.json "$pictures/claude-settings.json"
 cp ~/.codex/hooks.json "$pictures/codex-hooks.json"
 claude=$(cygpath -w "$(npm root -g)/@anthropic-ai/claude-code/bin/claude.exe")
-python "$here/claude.py" "$claude" 18081 "$pictures/claude.jsonl" || failed=1
+python "$here/claude.py" "$claude" 18081 "$(cygpath -m "$pictures")/claude.jsonl" || failed=1
 window refresh
 sleep 4
 picture notification

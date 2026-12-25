@@ -5,6 +5,7 @@ desktop=$1 app=$2 pictures=$3
 here=$(dirname "$0")
 forge=http://127.0.0.1:18081
 mkdir -p "$pictures"
+pictures=$(realpath "$pictures")
 export XDG_CURRENT_DESKTOP=$desktop GTK_A11Y=atspi
 
 picture() {
