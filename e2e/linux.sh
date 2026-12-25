@@ -31,13 +31,14 @@ GNOME)
   export DISPLAY=:77 GDK_BACKEND=x11
   Xvfb :77 -screen 0 1280x800x24 >/dev/null 2>&1 &
   sleep 1
+  dbus-update-activation-environment --all
   case $desktop in
   XFCE)
     mkdir -p ~/.config/xfce4/xfconf/xfce-perchannel-xml
     cp /etc/xdg/xfce4/panel/default.xml ~/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml
     (xfwm4 & xfdesktop & xfce4-panel & /usr/lib/x86_64-linux-gnu/xfce4/notifyd/xfce4-notifyd &) >"$pictures/desktop.log" 2>&1
     ;;
-  KDE) (kwin_x11 & plasmashell &) >"$pictures/desktop.log" 2>&1 ;;
+  KDE) (kwin_x11 & /usr/lib/x86_64-linux-gnu/libexec/kactivitymanagerd & plasmashell &) >"$pictures/desktop.log" 2>&1 ;;
   none) openbox >"$pictures/desktop.log" 2>&1 & ;;
   esac
   sleep 8
