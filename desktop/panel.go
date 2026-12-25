@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"context"
+	"slices"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -23,4 +25,20 @@ func hasTrayPanel() bool {
 		time.Sleep(500 * time.Millisecond)
 	}
 	return false
+}
+
+// readsMarkup tells whether a Linux desktop reads the text of a notification as markup. One that does not say is taken
+// for one that does: escaped text only looks odd, while markup can carry a link.
+func readsMarkup() bool {
+	bus, err := dbus.ConnectSessionBus()
+	if err != nil {
+		return true
+	}
+	defer func() { _ = bus.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var capabilities []string
+	err = bus.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications").
+		CallWithContext(ctx, "org.freedesktop.Notifications.GetCapabilities", 0).Store(&capabilities)
+	return err != nil || slices.Contains(capabilities, "body-markup")
 }
