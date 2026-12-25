@@ -215,11 +215,11 @@ func (c *CLI) programAt(path string) (program, error) {
 	}
 	script := filepath.Join(filepath.Dir(path), "node_modules", "@openai", "codex", "bin", "codex.js")
 	if !c.isExecutable(script) {
-		return program{}, fmt.Errorf("%w: %s runs a codex that is not npm's", ErrNotFound, path)
+		return program{}, fmt.Errorf("cannot run the Codex at %s; install it with npm or OpenAI's installer, then connect again", path)
 	}
 	node, err := c.lookPath("node")
 	if err != nil {
-		return program{}, fmt.Errorf("%w: codex needs node: %w", ErrNotFound, err)
+		return program{}, fmt.Errorf("codex needs node: %w", err)
 	}
 	return program{name: node, script: []string{script}}, nil
 }
