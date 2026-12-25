@@ -126,7 +126,7 @@ type Dependencies struct {
 	Codex                  *codex.Setup
 	// CodexQueue starts a turn of an idle Codex session with a message.
 	CodexQueue func(ctx context.Context, thread, message string) error
-	// WakeChat sends a message to an Orca chat, for which Orca starts a stopped one. It fails with
+	// WakeChat sends a message to a chat, for which its host starts a stopped one. It fails with
 	// agentdelivery.ErrChatClosed when the chat is not open any more.
 	WakeChat func(ctx context.Context, chat, message string) error
 }

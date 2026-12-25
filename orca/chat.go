@@ -16,7 +16,7 @@ import (
 //
 // Orca may start the agent through a wrapper, which hands on the session it was given in the arguments. A second agent
 // gets arguments of its own, and names tell nothing: Volta's wrapper of claude is called claude too.
-func ChatOf(ctx context.Context, agent int) string {
+func (*CLI) ChatOf(ctx context.Context, agent int) string {
 	chat := os.Getenv("ORCA_AGENT_SESSION_ID")
 	if chat == "" {
 		return ""

@@ -60,6 +60,9 @@ const (
 // A GUI app starts with a minimal PATH; tools such as claude may need node from one of these.
 var toolDirectories = []string{"/opt/homebrew/bin", "/usr/local/bin"}
 
+// sessionHost is the one app known to stop the sessions of idle chats and to start them again for a message.
+var sessionHost = orca.NewCLI(orca.ExecRunner(orca.DefaultPaths()...))
+
 // An update installs only when Apple certifies that this developer signed it as this app. The release workflow holds
 // the app it signs to the same text.
 //
@@ -213,7 +216,7 @@ func main() {
 			Logger:     logger,
 		}),
 		CodexQueue: codexCLI.Queue,
-		WakeChat:   orca.NewCLI(orca.ExecRunner(home, orca.DefaultPaths()...)).Wake,
+		WakeChat:   sessionHost.Wake,
 	})
 	app.RegisterService(application.NewServiceWithOptions(service, application.ServiceOptions{MarshalError: desktop.MarshalFailure}))
 	tray = desktop.NewTray(app, desktop.TrayIcons{LightTheme: trayLight, DarkTheme: trayDark}, service)
@@ -264,7 +267,7 @@ func signInMethods(httpClient *http.Client) (map[forge.Kind]signin.DeviceFlow, m
 func runAgentServer(socketPath string, logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return agentmcp.RunLocal(ctx, agentmcp.LocalOptions{SocketPath: socketPath, Log: logger})
+	return agentmcp.RunLocal(ctx, agentmcp.LocalOptions{SocketPath: socketPath, Chat: sessionHost.ChatOf(ctx, os.Getppid()), Log: logger})
 }
 
 func gitHubAppSettingsURL() string {

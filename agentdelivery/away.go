@@ -8,13 +8,14 @@ import (
 	"github.com/pantafive/gitika/watch"
 )
 
-// Orca ends the process of an idle chat and starts it again only for a message, so nothing reaches the chat's
-// session by itself. For a session with a standing subscription the hub leaves a connection of its own in place of
-// the last one: it keeps reading, its events wait for the session's return, and the chat is asked to start for them.
+// A session's host is the app its chat is open in. A host may end the process of an idle chat and start it again only
+// for a message, so nothing reaches the chat's session by itself. For a session with a standing subscription the hub
+// leaves a connection of its own in place of the last one: it keeps reading, its events wait for the session's return,
+// and the chat is asked to start for them.
 
 const (
 	// wakeDelay is left to a session to reconnect by itself after the app restarted, as its MCP server redials up to
-	// half a minute apart, and to Orca after a chat could not be asked to start.
+	// half a minute apart, and to the host after a chat could not be asked to start.
 	wakeDelay = time.Minute
 	// wakeAgain is the pause after a chat was asked to start. It doubles while the same events wait, as when the start
 	// was lost or the chat comes and goes without taking them.
@@ -22,7 +23,7 @@ const (
 	// wakeLimit ends the requests for the same events after some two and a half days: a chat whose folder is gone can
 	// never start.
 	wakeLimit = 8
-	// closedAgain is the pause before Orca is asked a second time whether a chat is closed.
+	// closedAgain is the pause before the host is asked a second time whether a chat is closed.
 	closedAgain = 5 * time.Minute
 )
 
@@ -45,7 +46,8 @@ func (h *Hub) KeepOnly(wanted func(client, session string, e watch.Event) bool) 
 	h.mu.Unlock()
 }
 
-// SetChat names the Orca chat the session runs in. An adapter that knows none leaves the one known before.
+// SetChat names the chat the session runs in by an ID that only its host reads. An adapter that knows none leaves the
+// one known before.
 func (s *Connection) SetChat(chat string) {
 	h := s.hub
 	h.mu.Lock()
@@ -162,8 +164,8 @@ func (h *Hub) BeginWakes() []Wake {
 	return wakes
 }
 
-// FinishWake records whether the chat could be asked to start. Orca can miss an open chat while it starts, so only a
-// second answer that the chat is closed counts: its session then stops reading and waits for someone to resume it.
+// FinishWake records whether the chat could be asked to start. A host can miss an open chat while it starts, so only
+// a second answer that the chat is closed counts: its session then stops reading and waits for someone to resume it.
 func (h *Hub) FinishWake(wake Wake, err error) {
 	s := wake.standIn
 	h.mu.Lock()

@@ -126,8 +126,9 @@ func DefaultPaths() []string {
 
 // ExecRunner runs the first orca command found at paths. The command gets no more of the environment than it needs:
 // with the variables of a chat Gitika itself was started from, a message would count as that chat's.
-func ExecRunner(home string, paths ...string) CommandRunner {
+func ExecRunner(paths ...string) CommandRunner {
 	return func(ctx context.Context, args ...string) ([]byte, error) {
+		home := os.Getenv("HOME")
 		for _, path := range paths {
 			if info, err := os.Stat(path); err != nil || info.IsDir() {
 				continue

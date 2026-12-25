@@ -21,6 +21,7 @@ Domain-driven and object-oriented, minimally: behaviour lives on the types that 
 ## Rules of the code
 
 - Domain packages import no framework, forge client or I/O; adapters translate a forge into the domain, `main.go` wires them.
+- Gitika works for everyone, whatever terminal, editor or app runs their agents, and asks no extra program or setting of them: a solution that holds everywhere comes first. Where none is possible, the workaround for one such app lives in a package of its own that `main.go` registers, and the other packages speak only of a session's host.
 - The frontend talks to Go only through `frontend/src/lib/api.ts`; its demo engine must render every state for browser development and screenshots. The demo content lives outside the repository, in the module `GITIKA_DEMO_CONTENT` names and the states list `GITIKA_DEMO_STATES` names; without them the minimal built-in content renders.
 
 ## Text
