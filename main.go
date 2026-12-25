@@ -60,11 +60,17 @@ const (
 	gitHubOAuthAppSettingsURL = "https://github.com/settings/connections/applications/"
 )
 
-// A GUI app starts with a minimal PATH; tools such as claude may need node from one of these.
-var toolDirectories = []string{"/opt/homebrew/bin", "/usr/local/bin"}
+// toolDirectories complete the minimal PATH a GUI app starts with; tools such as claude may need node from one of
+// these. Windows keeps programs elsewhere, and everyone who uses the computer could create these folders there.
+func toolDirectories(goos string) []string {
+	if goos == "windows" {
+		return nil
+	}
+	return []string{"/opt/homebrew/bin", "/usr/local/bin"}
+}
 
 // sessionHost is the one app known to stop the sessions of idle chats and to start them again for a message.
-var sessionHost = orca.NewCLI(orca.ExecRunner(orca.DefaultPaths()...))
+var sessionHost = orca.NewCLI(orca.ExecRunner(orca.DefaultPaths(runtime.GOOS)...))
 
 // An update installs only when Apple certifies that this developer signed it as this app. The release workflow holds
 // the app it signs to the same text.
@@ -139,7 +145,8 @@ func main() {
 		executable = appDirectory
 	}
 
-	codexCLI := codex.NewCLI(runtime.GOOS, home, os.Getenv, codex.ExecRunner(home, toolDirectories...), codex.ExecTalker(home, toolDirectories...))
+	directories := toolDirectories(runtime.GOOS)
+	codexCLI := codex.NewCLI(runtime.GOOS, home, os.Getenv, codex.ExecRunner(home, directories...), codex.ExecTalker(home, directories...))
 	claudeCodeSetup, codexSetup := agentSetups(codexCLI, home, executable, logger)
 	// `gitika disconnect` is what an uninstaller runs, so that no agent calls a program that is gone.
 	if len(os.Args) > 1 && os.Args[1] == "disconnect" {
@@ -176,7 +183,7 @@ func main() {
 	gitLabClients := gitlab.NewClients(httpClient)
 	openLink := desktop.WebLinkOpener(app.Browser.OpenURL)
 	flows, refreshers := signInMethods(httpClient)
-	gitHubCLI := github.NewCLI(github.GHRunner(github.DefaultGHPaths()...))
+	gitHubCLI := github.NewCLI(github.GHRunner(github.DefaultGHPaths(runtime.GOOS)...))
 	feedback, err := settings.OpenAgentFeedback(filepath.Join(configDirectory, appDirectory, "agent-feedback.jsonl"), time.Now)
 	if err != nil {
 		logger.Error("agent event feedback unavailable", "error", err)
@@ -270,7 +277,7 @@ func quitWhenReplaced(app *application.App, tray *desktop.Tray, executable strin
 
 func agentSetups(codexCLI *codex.CLI, home, executable string, logger *slog.Logger) (*claudecode.Setup, *codex.Setup) {
 	claudeCodeSetup := claudecode.NewSetup(claudecode.SetupOptions{
-		CLI:        claudecode.NewCLI(runtime.GOOS, home, os.Getenv, claudecode.ExecRunner(home, toolDirectories...)),
+		CLI:        claudecode.NewCLI(runtime.GOOS, home, os.Getenv, claudecode.ExecRunner(home, toolDirectories(runtime.GOOS)...)),
 		Settings:   claudecode.NewSettingsFile(home),
 		Executable: executable,
 		GOOS:       runtime.GOOS,
