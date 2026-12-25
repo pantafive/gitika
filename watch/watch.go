@@ -203,6 +203,12 @@ type Watcher interface {
 	Since(ctx context.Context, topics []Topic, since time.Time) (Catch, error)
 }
 
+// Renewable is a Watcher that keeps its snapshots when the account gets a new token, as a browser sign-in does every few
+// hours.
+type Renewable interface {
+	Renew(token string)
+}
+
 // TypedLookup is a Watcher of a forge where a number names a topic only together with its type.
 type TypedLookup interface {
 	LookupTyped(ctx context.Context, repository string, number int, topicType TopicType) (WatchedTopic, error)
@@ -214,4 +220,6 @@ type Catch struct {
 	Events []Event
 	Read   []Topic
 	Usage  Usage
+	// RetryAt is when the forge's rate limit lets the next read go; zero or past for at once.
+	RetryAt time.Time
 }

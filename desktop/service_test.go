@@ -431,6 +431,21 @@ func (r *fakeRefresher) Refresh(context.Context, string) (signin.Credential, err
 	return r.credential, r.err
 }
 
+type slowRefresher struct {
+	asked  chan struct{}
+	answer chan signin.Credential
+}
+
+func (r *slowRefresher) Refresh(ctx context.Context, _ string) (signin.Credential, error) {
+	close(r.asked)
+	select {
+	case credential := <-r.answer:
+		return credential, nil
+	case <-ctx.Done():
+		return signin.Credential{}, ctx.Err()
+	}
+}
+
 // The service sends alerts after it publishes the state that caused them, so a test waits for the alerts
 // themselves rather than for the state.
 type recordingNotifier struct {
@@ -1437,6 +1452,20 @@ func TestService_StartSignInRefusesForgeWithoutFlow(t *testing.T) {
 	assert.Equal(t, desktop.SignInStatus{}, h.service.State().SignIn)
 }
 
+func TestService_StartSignInExplainsAForgeThatRefusesTheApplication(t *testing.T) {
+	flow := newDeviceFlow("")
+	flow.startErr = fmt.Errorf("access_denied: %w", signin.ErrUnavailable)
+	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.DeviceFlow{forge.GitLab: flow}})
+	h.start(t)
+
+	require.Error(t, h.service.StartSignIn(forge.GitLab))
+
+	failure := h.service.State().SignIn.Error
+	require.NotNil(t, failure)
+	assert.Equal(t, desktop.FailureSignInUnavailable, failure.Code)
+	assert.Equal(t, forge.GitLab, failure.Forge)
+}
+
 func TestService_StartSignInShowsCodeAndOpensVerificationPage(t *testing.T) {
 	flow := newDeviceFlow("WDJB-MJHT")
 	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.DeviceFlow{forge.GitHub: flow}})
@@ -1546,6 +1575,26 @@ func TestService_RefreshesExpiringCredentialBeforeFetch(t *testing.T) {
 	renewed.Source = signin.SourceBrowser
 	assert.Equal(t, []signin.Credential{renewed}, h.connections())
 	assert.Equal(t, renewed, h.tokens.stored()[janeOnGitLab.ID])
+}
+
+// GitLab drops the old tokens before it answers a refresh.
+func TestService_QuittingDuringARefreshKeepsTheNewCredential(t *testing.T) {
+	refresher := &slowRefresher{asked: make(chan struct{}), answer: make(chan signin.Credential, 1)}
+	h := newHarness(t, setup{
+		settings: withAccounts(janeOnGitLab),
+		credentials: map[forge.AccountID]signin.Credential{
+			janeOnGitLab.ID: {AccessToken: "stale", RefreshToken: "refresh", ExpiresAt: syncTime.Add(time.Minute)},
+		},
+		providers:  map[forge.AccountID]*fakeProvider{janeOnGitLab.ID: newProvider()},
+		refreshers: map[forge.Kind]signin.Refresher{forge.GitLab: refresher},
+	})
+	h.start(t)
+	<-refresher.asked
+
+	time.AfterFunc(50*time.Millisecond, func() { refresher.answer <- signin.Credential{AccessToken: "fresh", RefreshToken: "next"} })
+	h.stop()
+
+	assert.Equal(t, "fresh", h.tokens.stored()[janeOnGitLab.ID].AccessToken)
 }
 
 func TestService_LongLivedCredentialIsNotRefreshed(t *testing.T) {

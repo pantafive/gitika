@@ -45,7 +45,7 @@ const (
 	fetchTimeout = 45 * time.Second
 	// OAuth application client IDs for browser sign-in; an empty ID leaves that forge on the token form.
 	gitHubClientID  = "Ov23liiQ6sCNgwFLMW5h"
-	gitLabClientID  = ""
+	gitLabClientID  = "999cbbf9f21c2d35d3f9403b3358ac008626db93539b09c5af80eaf194ea1cea"
 	agentSocketName = "agent.sock"
 	// Editors save in several filesystem steps; one reload after they settle is enough.
 	rulesDebounce         = 250 * time.Millisecond

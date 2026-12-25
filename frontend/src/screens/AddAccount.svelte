@@ -151,9 +151,9 @@
           })}
         >
           <p>{t("addAccount.signIn.hint")}</p>
-          {#if forge === Forge.GitHub}
-            <p>{t("addAccount.signIn.repo")}</p>
-          {/if}
+          <p>
+            {t(forge === Forge.GitHub ? "addAccount.signIn.repo" : "addAccount.signIn.gitlab")}
+          </p>
         </HelpPopover>
       </div>
       {#if signInError}

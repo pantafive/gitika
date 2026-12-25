@@ -203,6 +203,7 @@ type pacedWatcher struct {
 	pollTakes  time.Duration
 	usage      watch.Usage
 	err        error
+	retryAt    time.Time
 	polledAt   []time.Duration
 }
 
@@ -216,7 +217,7 @@ func (w *pacedWatcher) Poll(ctx context.Context, topics []watch.Topic) (watch.Ca
 	case <-time.After(w.pollTakes):
 	}
 	if elapsed < w.limitedFor {
-		return watch.Catch{Usage: w.usage}, w.err
+		return watch.Catch{Usage: w.usage, RetryAt: w.retryAt}, w.err
 	}
 	return watch.Catch{Read: topics, Usage: ampleBudget}, nil
 }
@@ -272,6 +273,58 @@ func TestAgentWatch_OnlyALimitedAccountIsPolledLessOftenUntilItRecovers(t *testi
 			})
 		})
 	}
+}
+
+type renewableWatcher struct {
+	watch.Watcher
+	token string
+}
+
+func (w *renewableWatcher) Renew(token string) { w.token = token }
+
+func TestAgentWatch_AWatcherThatTakesANewTokenIsKept(t *testing.T) {
+	agents := &agentWatch{
+		watchers:   map[forge.AccountID]tokenWatcher{},
+		newWatcher: func(_ forge.Account, token string) watch.Watcher { return &renewableWatcher{token: token} },
+	}
+	account := forge.Account{ID: "jane-doe"}
+	first := agents.watcherFor(agentAccount{account: account, token: "one"})
+
+	renewed := agents.watcherFor(agentAccount{account: account, token: "two"})
+
+	assert.Same(t, first, renewed)
+	assert.Equal(t, "two", renewed.(*renewableWatcher).token)
+	assert.Same(t, first, agents.watcherFor(agentAccount{account: account, token: "two"}))
+}
+
+func TestAgentWatch_AnAccountWaitsForItsNewToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		watcher := &pacedWatcher{started: time.Now()}
+		renewedAt := time.Now().Add(25 * time.Second)
+		agents := newAgentWatch(Dependencies{
+			Now: time.Now, FetchTimeout: time.Minute, Logger: slog.New(slog.DiscardHandler),
+			Watcher: func(forge.Account, string) watch.Watcher { return watcher },
+		}, func() []agentAccount {
+			return []agentAccount{{account: forge.Account{ID: "jane-doe"}, isRenewing: time.Now().Before(renewedAt)}}
+		}, agentRules{}, func() {})
+		agents.hub.Connect("codex", "launch", func(watch.Event) {}).Watch(rocketTopic("jane-doe", 12))
+		go agents.run(t.Context())
+		time.Sleep(35 * time.Second)
+		synctest.Wait()
+
+		assert.Equal(t, []time.Duration{30 * time.Second}, watcher.polledAt)
+	})
+}
+
+func TestAgentWatch_AnAccountRestsUntilTheTimeItsForgeNames(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limited := &pacedWatcher{limitedFor: 45 * time.Second, retryAt: time.Now().Add(50 * time.Second)}
+		watchPaced(t, map[forge.AccountID]*pacedWatcher{"john-roe": limited})
+		time.Sleep(65 * time.Second)
+		synctest.Wait()
+
+		assert.Equal(t, []time.Duration{0, 50 * time.Second, 60 * time.Second}, limited.polledAt)
+	})
 }
 
 func TestAgentWatch_LimitedAccountIsPolledAtOnceForANewWatch(t *testing.T) {

@@ -156,6 +156,20 @@ func TestStartUsesWebRootOfInstanceUnderRelativePath(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// GitLab answers so when the grant is switched off for the application, or when it does not know the application.
+func TestStartTellsAServerThatOffersNoBrowserSignIn(t *testing.T) {
+	for _, code := range []string{"access_denied", "invalid_client"} {
+		server := &oauthServer{t: t, replies: []oauthReply{{http.StatusUnauthorized, `{"error":"` + code + `","error_description":"refused"}`}}}
+		httpServer := httptest.NewServer(server)
+		t.Cleanup(httpServer.Close)
+
+		_, err := gitlab.NewDeviceFlow(httpServer.URL+"/api/v4", testClientID, httpServer.Client(), time.Now).Start(t.Context())
+
+		require.ErrorIs(t, err, signin.ErrUnavailable)
+		assert.ErrorContains(t, err, code)
+	}
+}
+
 func TestPollEndsWithGitLabVerdict(t *testing.T) {
 	tests := []struct {
 		name         string

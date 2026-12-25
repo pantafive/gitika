@@ -205,6 +205,8 @@ export const en = {
   "addAccount.signIn.hint": "Opens your browser; no token needed.",
   "addAccount.signIn.repo":
     "GitHub asks you to allow notifications and read and write access to all your repositories. It has no smaller permission for an app like Gitika that shows private pull requests. Gitika writes to GitHub only to approve a pull request, resolve a thread or mark a notification, when you or a rule of yours does it.",
+  "addAccount.signIn.gitlab":
+    "This signs in to gitlab.com and asks you to allow access to the GitLab API. A self-managed GitLab instance needs a token.",
   "addAccount.useToken": "Use a token instead",
   "addAccount.server": "Server",
   "addAccount.optional": "optional",

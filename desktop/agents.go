@@ -62,6 +62,8 @@ type AgentsStatus struct {
 type agentAccount struct {
 	account forge.Account
 	token   string
+	// isRenewing tells a token about to be replaced; the account's own poll does it.
+	isRenewing bool
 }
 
 type tokenWatcher struct {
@@ -261,6 +263,15 @@ type agentPollResult struct {
 	nextAt time.Time
 }
 
+func (r *agentPollResult) putOff(err error) {
+	if r.read.Usage.IsLow() || errors.Is(err, forge.ErrRateLimited) {
+		r.nextAt = time.Now().Add(agentSlowPollInterval)
+	}
+	if r.read.RetryAt.After(r.nextAt) {
+		r.nextAt = r.read.RetryAt
+	}
+}
+
 // isNextDue also holds for a topic watched just now and for a watcher that has not polled yet: both need a baseline
 // however little of the budget is left.
 func (r agentPollResult) isNextDue(watcher watch.Watcher, topics []watch.Topic) bool {
@@ -282,6 +293,9 @@ func (w *agentWatch) poll(ctx context.Context, watched map[forge.AccountID][]wat
 			results <- agentPollResult{account: id, problem: &Failure{Code: FailureUnknownAccount, Detail: string(id)}}
 			continue
 		}
+		if candidate.isRenewing {
+			continue
+		}
 		watcher := w.watcherFor(candidate)
 		if !w.polled[id].isNextDue(watcher, topics) {
 			continue
@@ -295,9 +309,7 @@ func (w *agentWatch) poll(ctx context.Context, watched map[forge.AccountID][]wat
 				w.logger.Warn("watched topic poll failed", "account", id, "error", err)
 			}
 			result := agentPollResult{account: id, watcher: watcher, topics: topics, at: at, read: read, problem: describePollProblem(candidate.account.Login, err)}
-			if read.Usage.IsLow() || errors.Is(err, forge.ErrRateLimited) {
-				result.nextAt = time.Now().Add(agentSlowPollInterval)
-			}
+			result.putOff(err)
 			results <- result
 		})
 	}
@@ -427,6 +439,11 @@ func (w *agentWatch) watcherFor(candidate agentAccount) watch.Watcher {
 	defer w.mu.Unlock()
 	entry, ok := w.watchers[candidate.account.ID]
 	if ok && entry.token == candidate.token {
+		return entry.watcher
+	}
+	if renewable, canRenew := entry.watcher.(watch.Renewable); ok && canRenew {
+		renewable.Renew(candidate.token)
+		w.watchers[candidate.account.ID] = tokenWatcher{token: candidate.token, watcher: entry.watcher}
 		return entry.watcher
 	}
 	entry = tokenWatcher{token: candidate.token, watcher: w.newWatcher(candidate.account, candidate.token)}
@@ -913,7 +930,10 @@ func (s *Service) agentAccounts() []agentAccount {
 	var accounts []agentAccount
 	for _, candidate := range s.accounts {
 		if candidate.provider != nil {
-			accounts = append(accounts, agentAccount{account: candidate.account, token: candidate.credential.AccessToken})
+			accounts = append(accounts, agentAccount{
+				account: candidate.account, token: candidate.credential.AccessToken,
+				isRenewing: needsRefresh(candidate.credential, s.deps.Now()),
+			})
 		}
 	}
 	return accounts

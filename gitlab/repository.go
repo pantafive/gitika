@@ -19,9 +19,9 @@ type repositoryThread struct {
 }
 
 // ReadRepository reads the newest threads down to the marks.
-func (w *Watcher) ReadRepository(ctx context.Context, scope watch.RepositoryScope, marks *watch.RepositoryMarks) (watch.RepositoryRead, error) {
+func (w *Watcher) ReadRepository(ctx context.Context, scope watch.RepositoryScope, marks *watch.RepositoryMarks) (read watch.RepositoryRead, err error) {
+	defer func() { read.RetryAt = w.client.pace.rest() }()
 	const fields = `id iid webUrl title description state createdAt author { username bot }`
-	var read watch.RepositoryRead
 	issues := threadList{project: scope.Repository, field: "issues", fields: fields + " confidential"}
 	if err := w.readNewest(ctx, issues, watch.TopicIssue, marks, &read); err != nil {
 		return read, fmt.Errorf("listing issues of %s: %w", scope.Repository, err)

@@ -37,6 +37,9 @@ func (s *Service) StartSignIn(kind forge.Kind) error {
 	s.deps.Events.Emit(EventInboxChanged)
 
 	challenge, err := flow.Start(ctx)
+	if errors.Is(err, signin.ErrUnavailable) {
+		err = (&applicationError{code: errSignInUnavailable.code, forge: kind}).withCause(err)
+	}
 	if err != nil {
 		s.endSignIn(attempt, "", err)
 		return fmt.Errorf("start sign-in: %w", err)

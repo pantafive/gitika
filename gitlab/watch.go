@@ -42,6 +42,7 @@ var (
 	_ watch.TypedLookup      = (*Watcher)(nil)
 	_ watch.RepositoryReader = (*Watcher)(nil)
 	_ watch.AuthorReader     = (*Watcher)(nil)
+	_ watch.Renewable        = (*Watcher)(nil)
 )
 
 // Watcher reads the head of every topic on each poll and the activity of a topic whose head changed.
@@ -58,6 +59,10 @@ func NewWatcher(account forge.Account, token string, httpClient *http.Client) *W
 		client:    New(account, signin.Credential{AccessToken: token, Source: signin.SourceBrowser}, httpClient),
 		snapshots: map[watch.Topic]topicSnapshot{},
 	}
+}
+
+func (w *Watcher) Renew(token string) {
+	w.client.token.Store(&token)
 }
 
 // topicHead changes with whatever may be an event. A comment, an approval or a label moves updatedAt at most once a
@@ -352,6 +357,7 @@ func (w *Watcher) read(
 			catch.Read = append(catch.Read, topic)
 		}
 	}
+	catch.RetryAt = w.client.pace.rest()
 	return catch, errors.Join(problems...)
 }
 

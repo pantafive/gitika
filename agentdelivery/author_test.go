@@ -85,6 +85,18 @@ func TestAuthorFailureRetainsGoodGenerationAndBacksOff(t *testing.T) {
 	assert.Empty(t, h.BeginAuthorScans(s, a.ID))
 }
 
+func TestAuthorScanNearTheRateLimitPutsOffTheNextOne(t *testing.T) {
+	fixture := authorFixture(t)
+	h, s, a := fixture.hub, fixture.sub, fixture.scope
+	scans := h.BeginAuthorScans(s, a.ID)
+	require.Len(t, scans, 1)
+	h.FinishAuthorScan(scans[0], watch.AuthorRead{PullRequests: []watch.AuthorPullRequest{fixture.pull}, RetryAt: time.Now().Add(time.Minute)}, nil)
+	state, err := s.AuthorWatch(a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "active", state.Status)
+	assert.Empty(t, h.BeginAuthorScans(s, a.ID))
+}
+
 func TestAuthorCancellationFencesScanAndPreservesManualWatch(t *testing.T) {
 	fixture := authorFixture(t)
 	h, s, a, p := fixture.hub, fixture.sub, fixture.scope, fixture.pull

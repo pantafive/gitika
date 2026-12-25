@@ -34,13 +34,14 @@ const errNotApprover = "GitLab refused the approval: you are not an eligible app
 
 type Client struct {
 	account forge.Account
-	token   string
+	token   atomic.Pointer[string]
 	// GitLab takes an OAuth access token, which browser sign-in gets, only as a bearer token, and a personal
 	// access token in PRIVATE-TOKEN.
 	isOAuth bool
 	http    *http.Client
 	// clockLead is how far the server's clock, by its last answer, is ahead of this computer's.
 	clockLead atomic.Int64
+	pace      pace
 
 	mu sync.Mutex
 	// commented are the merge requests the viewer commented on, read up to commentedThrough.
@@ -49,12 +50,13 @@ type Client struct {
 }
 
 func New(account forge.Account, credential signin.Credential, httpClient *http.Client) *Client {
-	return &Client{
+	client := &Client{
 		account: account,
-		token:   credential.AccessToken,
 		isOAuth: credential.Source == signin.SourceBrowser,
 		http:    redirect.ConfinedToOrigin(httpClient),
 	}
+	client.token.Store(&credential.AccessToken)
+	return client
 }
 
 func (c *Client) Viewer(ctx context.Context) (string, error) {
@@ -230,12 +232,15 @@ func (c *Client) do(ctx context.Context, method, path string, read func(*http.Re
 
 func (c *Client) doRequest(req *http.Request, read func(*http.Response) error) (err error) {
 	if c.isOAuth {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+		req.Header.Set("Authorization", "Bearer "+*c.token.Load())
 	} else {
-		req.Header.Set("PRIVATE-TOKEN", c.token)
+		req.Header.Set("PRIVATE-TOKEN", *c.token.Load())
 	}
 	req.Header.Set("Accept", "application/json")
 
+	if c.pace.isRefused() {
+		return fmt.Errorf("gitlab: %s %s: waiting for the rate limit to reset: %w", req.Method, req.URL.Path, forge.ErrRateLimited)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return fmt.Errorf("gitlab: %s %s: %w", req.Method, req.URL.Path, err)
@@ -246,6 +251,7 @@ func (c *Client) doRequest(req *http.Request, read func(*http.Response) error) (
 	if at, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
 		c.clockLead.Store(int64(time.Until(at)))
 	}
+	c.pace.observe(resp, time.Duration(c.clockLead.Load()))
 	if resp.StatusCode == http.StatusUnauthorized {
 		return fmt.Errorf("gitlab: %s %s: %w", req.Method, req.URL.Path, forge.ErrUnauthorized)
 	}

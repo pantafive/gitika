@@ -295,7 +295,14 @@ func (s *Service) renew(ctx context.Context, account forge.Account, credential s
 	if !ok {
 		return signin.Credential{}, errSignInExpired
 	}
-	renewed, err := refresher.Refresh(ctx, credential.RefreshToken)
+	if err := ctx.Err(); err != nil {
+		return signin.Credential{}, err
+	}
+	// The forge drops the old tokens before it answers, so giving up on the answer, as quitting does with the poll,
+	// would lose the sign-in.
+	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.deps.FetchTimeout)
+	defer cancel()
+	renewed, err := refresher.Refresh(refreshCtx, credential.RefreshToken)
 	if err != nil {
 		s.deps.Logger.Warn("credential refresh failed", "account", account.ID, "error", err)
 		if errors.Is(err, forge.ErrUnauthorized) {

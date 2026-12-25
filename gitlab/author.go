@@ -96,12 +96,12 @@ type authorScan struct {
 
 func (w *Watcher) ReadAuthor(
 	ctx context.Context, scope watch.AuthorScope, previous []watch.AuthorPullRequest, openedSince time.Time,
-) (watch.AuthorRead, error) {
+) (read watch.AuthorRead, err error) {
+	defer func() { read.RetryAt = w.client.pace.rest() }()
 	scan := authorScan{client: w.client, scope: scope, previous: previous, tips: map[string]string{}}
 	if err := scan.find(ctx, openedSince); err != nil {
 		return watch.AuthorRead{}, fmt.Errorf("listing the author's merge requests: %w", err)
 	}
-	var read watch.AuthorRead
 	for _, one := range scan.found {
 		fact, err := scan.fact(ctx, one)
 		if err != nil {
@@ -114,7 +114,7 @@ func (w *Watcher) ReadAuthor(
 			read.PullRequests = append(read.PullRequests, one)
 		}
 	}
-	err := read.Retire()
+	err = read.Retire()
 	return read, err
 }
 

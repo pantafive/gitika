@@ -55,7 +55,11 @@ func (f *DeviceFlow) Start(ctx context.Context) (signin.Challenge, error) {
 		Interval                int    `json:"interval"`
 	}
 	form := url.Values{"client_id": {f.clientID}, "scope": {signInScope}}
-	if err := f.post(ctx, "/oauth/authorize_device", form, &authorization); err != nil {
+	err := f.post(ctx, "/oauth/authorize_device", form, &authorization)
+	if _, isRefused := errors.AsType[*oauthError](err); isRefused {
+		return signin.Challenge{}, fmt.Errorf("gitlab: %w: %w", signin.ErrUnavailable, err)
+	}
+	if err != nil {
 		return signin.Challenge{}, fmt.Errorf("gitlab: starting device sign-in: %w", err)
 	}
 	challenge := signin.Challenge{

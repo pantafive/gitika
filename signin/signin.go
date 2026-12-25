@@ -9,6 +9,8 @@ import (
 var (
 	ErrDenied  = errors.New("sign-in was declined in the browser")
 	ErrExpired = errors.New("sign-in code expired")
+	// ErrUnavailable is a forge that does not let the application sign people in through the browser.
+	ErrUnavailable = errors.New("the forge does not offer browser sign-in to this application")
 )
 
 // Source says where a credential came from; a pasted personal access token has none.

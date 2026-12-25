@@ -211,6 +211,20 @@ func TestACommentThatBecameAThreadIsNotReportedAgain(t *testing.T) {
 	assert.Empty(t, poll(t, watcher, valveMR))
 }
 
+func TestANewTokenKeepsWhatTheWatcherSaw(t *testing.T) {
+	fake, watcher := newWatchForge(t)
+	poll(t, watcher, valveMR)
+	fake.head = headJSON("mergeRequestHead", 10, nil)
+	fake.notes = []string{watchedNote("2", "sam-lee", "comment", nil)}
+	watcher.Renew("revoked")
+	_, err := watcher.Poll(t.Context(), []watch.Topic{valveMR})
+	require.ErrorIs(t, err, forge.ErrUnauthorized)
+
+	watcher.Renew(testToken)
+
+	assert.Len(t, poll(t, watcher, valveMR), 1)
+}
+
 func TestPollReadsTwiceWhatChangedInCaseGitLabIsLateWithTheNews(t *testing.T) {
 	fake, watcher := newWatchForge(t)
 	poll(t, watcher, valveMR)
