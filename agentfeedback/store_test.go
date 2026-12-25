@@ -34,7 +34,8 @@ func rate(t *testing.T, store *agentfeedback.Store, owner agentfeedback.Session,
 }
 
 func TestEventFeedbackCheckMuteRequiresExactCheckAndOutcome(t *testing.T) {
-	store, err := agentfeedback.Open(time.Now, nil, func([]byte) error { return nil })
+	now := ticking()
+	store, err := agentfeedback.Open(now, nil, func([]byte) error { return nil })
 	require.NoError(t, err)
 	anchor := watch.Event{
 		ID: "check:41:FAILURE", Topic: rocket, Kind: watch.KindCheckFailed,
@@ -77,7 +78,8 @@ func TestEventFeedbackBotMuteKeepsChangedMeaningAndMissedWriteIsAtomic(t *testin
 		}
 		return saveErr
 	}
-	store, err := agentfeedback.Open(time.Now, nil, persist)
+	now := ticking()
+	store, err := agentfeedback.Open(now, nil, persist)
 	require.NoError(t, err)
 	anchor := watch.Event{
 		ID: "101", Topic: rocket, Kind: watch.KindComment, Summary: "commented",
@@ -110,7 +112,7 @@ func TestEventFeedbackBotMuteKeepsChangedMeaningAndMissedWriteIsAtomic(t *testin
 		require.NoError(t, err)
 		require.True(t, muted)
 	}
-	restored, err := agentfeedback.Open(time.Now, snapshot, persist)
+	restored, err := agentfeedback.Open(now, snapshot, persist)
 	require.NoError(t, err)
 	require.Equal(t, 1, restored.Mutes(launch)[0].MissedCount)
 
@@ -126,7 +128,8 @@ func TestEventFeedbackBotMuteKeepsChangedMeaningAndMissedWriteIsAtomic(t *testin
 }
 
 func TestEventFeedbackAuditVetoesRuleThatMatchesDissimilarUsedComment(t *testing.T) {
-	store, err := agentfeedback.Open(time.Now, nil, func([]byte) error { return nil })
+	now := ticking()
+	store, err := agentfeedback.Open(now, nil, func([]byte) error { return nil })
 	require.NoError(t, err)
 	const heading = "Automated deployment status [staging]"
 	event := watch.Event{
@@ -164,11 +167,12 @@ func TestEventFeedbackAuditVetoesRuleThatMatchesDissimilarUsedComment(t *testing
 
 func TestEventFeedbackRecoverPendingReceiptAndRecordedOpinion(t *testing.T) {
 	var snapshot []byte
+	now := ticking()
 	persist := func(data []byte) error {
 		snapshot = append(snapshot, data...)
 		return nil
 	}
-	store, err := agentfeedback.Open(time.Now, nil, persist)
+	store, err := agentfeedback.Open(now, nil, persist)
 	require.NoError(t, err)
 	event := watch.Event{ID: "1", Topic: rocket, Kind: watch.KindReview}
 	unrated, err := store.RecordDelivery(launch, event)
@@ -177,7 +181,7 @@ func TestEventFeedbackRecoverPendingReceiptAndRecordedOpinion(t *testing.T) {
 	event.ID = "2"
 	rated := rate(t, store, launch, event, agentfeedback.Used)
 
-	restored, err := agentfeedback.Open(time.Now, snapshot, persist)
+	restored, err := agentfeedback.Open(now, snapshot, persist)
 	require.NoError(t, err)
 	page := restored.Opinions(launch, 0, 1)
 	require.Len(t, page.Opinions, 1)
@@ -189,4 +193,13 @@ func TestEventFeedbackRecoverPendingReceiptAndRecordedOpinion(t *testing.T) {
 	assert.Equal(t, unrated.ReceiptID, page.Opinions[0].ReceiptID)
 	require.NotNil(t, page.NextOffset)
 	assert.Equal(t, 1, *page.NextOffset)
+}
+
+// The clock of Windows can stand still between two opinions; this one never does.
+func ticking() func() time.Time {
+	at := time.Now()
+	return func() time.Time {
+		at = at.Add(time.Second)
+		return at
+	}
 }
