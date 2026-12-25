@@ -64,7 +64,7 @@ func setTrayIcon(app *application.App, systemTray *application.SystemTray, icons
 	})
 }
 
-func setTrayCount(systemTray *application.SystemTray, _ i18n.Language, needsYou int) {
+func setTrayCount(systemTray *application.SystemTray, _ TrayIcons, _ i18n.Language, needsYou int) {
 	label := ""
 	if needsYou > 0 {
 		label = strconv.Itoa(needsYou)

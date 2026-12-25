@@ -34,6 +34,7 @@ const emptyState: State = {
   revision: 0,
   version: "",
   update: { isInstalling: false },
+  installsUpdates: true,
   language: "",
   signIn: {
     forge: Forge.$zero,

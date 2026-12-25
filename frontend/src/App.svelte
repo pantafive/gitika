@@ -2,6 +2,7 @@
   import { RefreshCw } from "@lucide/svelte";
   import { onMount, tick, untrack } from "svelte";
   import { type Key, t } from "./lib/i18n";
+  import { isMac } from "./lib/platform";
   import { recoverRowFocus } from "./lib/rows";
   import { provideStore, type Store } from "./lib/store.svelte";
   import { closeTopDialog } from "./lib/top-dialog";
@@ -35,7 +36,6 @@
 
   let screen: Screen = $state(screenFromHash());
   let navigation: HTMLElement;
-  const isMac = navigator.userAgent.includes("Mac OS");
   let isAddingAccount = $state(false);
   let tabCounts: Partial<Record<Screen, number>> = $derived({
     work: store.state.needsYou,

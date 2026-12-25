@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -69,6 +71,11 @@ var sessionHost = orca.NewCLI(orca.ExecRunner(orca.DefaultPaths()...))
 //
 //go:embed build/darwin/update-requirement.txt
 var updateRequirement string
+
+// Windows has no such certificate: an update there needs a signature made with one of these keys.
+//
+//go:embed build/windows/update-keys.pem
+var updateKeys []byte
 
 // The bell of build/appicon.icon on a transparent 44 px square, scaled by 0.0592, centred, 5.4 px from the top.
 //
@@ -132,6 +139,14 @@ func main() {
 		executable = appDirectory
 	}
 
+	codexCLI := codex.NewCLI(runtime.GOOS, home, os.Getenv, codex.ExecRunner(home, toolDirectories...), codex.ExecTalker(home, toolDirectories...))
+	claudeCodeSetup, codexSetup := agentSetups(codexCLI, home, executable, logger)
+	// `gitika disconnect` is what an uninstaller runs, so that no agent calls a program that is gone.
+	if len(os.Args) > 1 && os.Args[1] == "disconnect" {
+		disconnect(logger, claudeCodeSetup, codexSetup)
+		return
+	}
+
 	cacheDirectory, err := os.UserCacheDir()
 	if err != nil {
 		logger.Error("cache directory unavailable", "error", err)
@@ -161,20 +176,17 @@ func main() {
 	gitLabClients := gitlab.NewClients(httpClient)
 	openLink := desktop.WebLinkOpener(app.Browser.OpenURL)
 	flows, refreshers := signInMethods(httpClient)
-	codexHome := os.Getenv("CODEX_HOME")
-	if codexHome == "" {
-		codexHome = filepath.Join(home, ".codex")
-	}
-	codexCLI := codex.NewCLI(runtime.GOOS, home, os.Getenv, codex.ExecRunner(home, toolDirectories...), codex.ExecTalker(home, toolDirectories...))
 	gitHubCLI := github.NewCLI(github.GHRunner(github.DefaultGHPaths()...))
 	feedback, err := settings.OpenAgentFeedback(filepath.Join(configDirectory, appDirectory, "agent-feedback.jsonl"), time.Now)
 	if err != nil {
 		logger.Error("agent event feedback unavailable", "error", err)
 	}
 	version := releaseVersion(infoPlist)
+	releases, updater := updates(app, version, executable, logger)
 	service := desktop.NewService(desktop.Dependencies{
 		Version:       version,
-		Updates:       updates(app, version, executable, logger),
+		Releases:      releases,
+		Updates:       updater,
 		IsWindowOpen:  func() bool { return tray != nil && tray.IsOpen() },
 		UpdateQuiet:   time.Minute,
 		AgentFeedback: feedback,
@@ -219,45 +231,94 @@ func main() {
 			return github.NewWatcher(account, token, httpClient)
 		},
 		HourlyLimit: github.GraphQLHourlyLimit,
-		ClaudeCode: claudecode.NewSetup(claudecode.SetupOptions{
-			CLI:        claudecode.NewCLI(runtime.GOOS, home, os.Getenv, claudecode.ExecRunner(home, toolDirectories...)),
-			Settings:   claudecode.NewSettingsFile(home),
-			Executable: executable,
-			GOOS:       runtime.GOOS,
-			Logger:     logger,
-		}),
-		Codex: codex.NewSetup(codex.SetupOptions{
-			CLI:        codexCLI,
-			Home:       codexHome,
-			Executable: executable,
-			GOOS:       runtime.GOOS,
-			Logger:     logger,
-		}),
-		CodexQueue: codexCLI.Queue,
-		WakeChat:   sessionHost.Wake,
+		ClaudeCode:  claudeCodeSetup,
+		Codex:       codexSetup,
+		CodexQueue:  codexCLI.Queue,
+		WakeChat:    sessionHost.Wake,
 	})
 	app.RegisterService(application.NewServiceWithOptions(service, application.ServiceOptions{MarshalError: desktop.MarshalFailure}))
 	tray = desktop.NewTray(app, desktop.TrayIcons{LightTheme: trayLight, DarkTheme: trayDark, AnyTheme: trayApp}, service)
 
+	var isReplaced atomic.Bool
+	go quitWhenReplaced(app, tray, executable, &isReplaced)
 	if err := app.Run(); err != nil {
 		logger.Error("application stopped", "error", err)
 		os.Exit(1)
 	}
+	if isReplaced.Load() {
+		logger.Error("starting the new version failed", "error", syscall.Exec(executable, os.Args, os.Environ())) //nolint:gosec // the app's own path
+	}
 }
 
-func updates(app *application.App, version, executable string, logger *slog.Logger) desktop.Updater {
-	// A release carries only the app for macOS.
-	if version == "" || runtime.GOOS != "darwin" {
-		return nil
+// quitWhenReplaced makes room for the version a package manager put in the app's place, once the window is closed. On
+// other systems the app replaces itself.
+func quitWhenReplaced(app *application.App, tray *desktop.Tray, executable string, isReplaced *atomic.Bool) {
+	if runtime.GOOS != "linux" || !update.Replaced(app.Context(), executable, 5*time.Second) {
+		return
 	}
-	updater, err := update.New(update.Options{
-		Module: app.Updater, Version: version, Requirement: updateRequirement, Executable: executable,
+	for tray.IsOpen() {
+		time.Sleep(time.Second)
+	}
+	isReplaced.Store(true)
+	app.Quit()
+}
+
+func agentSetups(codexCLI *codex.CLI, home, executable string, logger *slog.Logger) (*claudecode.Setup, *codex.Setup) {
+	claudeCodeSetup := claudecode.NewSetup(claudecode.SetupOptions{
+		CLI:        claudecode.NewCLI(runtime.GOOS, home, os.Getenv, claudecode.ExecRunner(home, toolDirectories...)),
+		Settings:   claudecode.NewSettingsFile(home),
+		Executable: executable,
+		GOOS:       runtime.GOOS,
+		Logger:     logger,
 	})
+	codexSetup := codex.NewSetup(codex.SetupOptions{
+		CLI:        codexCLI,
+		Home:       cmp.Or(os.Getenv("CODEX_HOME"), filepath.Join(home, ".codex")),
+		Executable: executable,
+		GOOS:       runtime.GOOS,
+		Logger:     logger,
+	})
+	return claudeCodeSetup, codexSetup
+}
+
+func disconnect(logger *slog.Logger, agents ...interface {
+	Disconnect(ctx context.Context) error
+},
+) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, agent := range agents {
+		if err := agent.Disconnect(ctx); err != nil {
+			logger.Error("an agent stays connected", "error", err)
+		}
+	}
+}
+
+func updates(app *application.App, version, executable string, logger *slog.Logger) (desktop.Releases, desktop.Updater) {
+	if version == "" {
+		return nil, nil
+	}
+	options := update.Options{Module: app.Updater, Version: version, Executable: executable}
+	switch runtime.GOOS {
+	case "darwin":
+		options.Asset, options.Requirement = "Gitika-%s.zip", updateRequirement
+	case "windows":
+		options.Asset, options.Keys = "Gitika-%s-windows-x64.zip", updateKeys
+	default:
+		options.Asset = "gitika_%s_amd64.deb"
+		source, err := update.NewSource(options)
+		if err != nil {
+			logger.Error("releases unknown", "error", err)
+			return nil, nil
+		}
+		return source, nil
+	}
+	updater, err := update.New(options)
 	if err != nil {
 		logger.Error("updates unavailable", "error", err)
-		return nil
+		return nil, nil
 	}
-	return updater
+	return updater, updater
 }
 
 func connector(gitLabClients *gitlab.Clients, httpClient *http.Client, logger *slog.Logger) func(forge.Account, signin.Credential) desktop.Provider {

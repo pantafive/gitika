@@ -32,6 +32,8 @@ type Tray struct {
 	// The menu's labels and the language they were written in; render rewrites them when the language changes.
 	language                    i18n.Language
 	open, refresh, update, quit *application.MenuItem
+	icons                       TrayIcons
+	count                       int
 }
 
 func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
@@ -99,8 +101,15 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 		go systemTray.ShowWindow()
 	})
 
-	tray := &Tray{systemTray: systemTray, popover: popover, service: service, open: open, refresh: refresh, update: update, quit: quit}
+	tray := &Tray{systemTray: systemTray, popover: popover, service: service, icons: icons, open: open, refresh: refresh, update: update, quit: quit}
 	tray.render()
+	if runtime.GOOS == "linux" {
+		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+			if !hasTrayPanel() {
+				tray.Open()
+			}
+		})
+	}
 	app.Event.On(EventInboxChanged, func(*application.CustomEvent) { tray.render() })
 	return tray
 }
@@ -115,11 +124,17 @@ func (t *Tray) render() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	state := t.service.State()
-	setTrayCount(t.systemTray, state.Language, state.NeedsYou)
+	if t.count != state.NeedsYou || t.language != state.Language {
+		t.count = state.NeedsYou
+		setTrayCount(t.systemTray, t.icons, state.Language, state.NeedsYou)
+	}
 	update := "tray.update"
-	if state.Update.IsInstalling {
+	switch {
+	case !state.InstallsUpdates:
+		update = "tray.update.manual"
+	case state.Update.IsInstalling:
 		update = "tray.update.active"
-	} else if state.Update.Error != nil {
+	case state.Update.Error != nil:
 		update = "tray.update.failed"
 	}
 	t.update.SetLabel(state.Language.T(update, state.Update.Version))

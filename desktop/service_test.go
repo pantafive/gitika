@@ -619,8 +619,17 @@ type setup struct {
 	syncs []settings.SyncMark
 	// updates nil is a build that offers no update.
 	updates desktop.Updater
+	// releases without updates is an app whose releases a person installs.
+	releases desktop.Releases
 	// windowOpen nil is a window that stays closed.
 	windowOpen *atomic.Bool
+}
+
+func (s setup) newReleases() desktop.Releases {
+	if releases, ok := s.updates.(desktop.Releases); ok {
+		return releases
+	}
+	return s.releases
 }
 
 // recordQueued stands in for `codex queue`: it records the message for nextQueued and always succeeds.
@@ -697,6 +706,7 @@ func newHarness(t *testing.T, given setup) *harness {
 	h.notifier.refused.Store(given.refused)
 	h.service = desktop.NewService(desktop.Dependencies{
 		Updates:       given.updates,
+		Releases:      given.newReleases(),
 		IsWindowOpen:  func() bool { return given.windowOpen != nil && given.windowOpen.Load() },
 		UpdateQuiet:   60 * time.Millisecond,
 		AgentFeedback: given.agentFeedback,
