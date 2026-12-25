@@ -144,6 +144,7 @@ func main() {
 		},
 	})
 	httpClient := &http.Client{Timeout: requestTimeout}
+	gitLabClients := gitlab.NewClients(httpClient)
 	openLink := desktop.WebLinkOpener(app.Browser.OpenURL)
 	flows, refreshers := signInMethods(httpClient)
 	codexHome := os.Getenv("CODEX_HOME")
@@ -175,7 +176,7 @@ func main() {
 		Matches:       settings.NewMatchFile(filepath.Join(configDirectory, appDirectory, "rule-matches.json")),
 		Autostart:     app.Autostart,
 		Tokens:        settings.NewKeychain(keychainService),
-		Connect:       connector(httpClient, logger),
+		Connect:       connector(gitLabClients, httpClient, logger),
 		SignIn:        flows,
 		Refreshers:    refreshers,
 		Notifier:      desktop.NewSystemNotifier(notifications.New(), openLink, logger),
@@ -199,7 +200,7 @@ func main() {
 		AgentSessionsDirectory: sessionsDirectory,
 		Watcher: func(account forge.Account, token string) watch.Watcher {
 			if account.Forge == forge.GitLab {
-				return gitlab.NewWatcher(account, token, httpClient)
+				return gitLabClients.Watcher(account)
 			}
 			return github.NewWatcher(account, token, httpClient)
 		},
@@ -244,10 +245,10 @@ func updates(app *application.App, version, executable string, logger *slog.Logg
 	return updater
 }
 
-func connector(httpClient *http.Client, logger *slog.Logger) func(forge.Account, signin.Credential) desktop.Provider {
+func connector(gitLabClients *gitlab.Clients, httpClient *http.Client, logger *slog.Logger) func(forge.Account, signin.Credential) desktop.Provider {
 	return func(account forge.Account, credential signin.Credential) desktop.Provider {
 		if account.Forge == forge.GitLab {
-			return gitlab.New(account, credential, httpClient)
+			return gitLabClients.Connect(account, credential)
 		}
 		return github.New(account, credential.AccessToken, httpClient, logger)
 	}

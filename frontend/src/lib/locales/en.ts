@@ -141,7 +141,7 @@ export const en = {
   },
   "work.skip": "Skip until it changes",
   "work.skip.label": "Skip {title} until it changes",
-  "work.skipped": "Skipped #{number} until it changes",
+  "work.skipped": "Skipped {reference} until it changes",
   "work.skipped.run": "Skipped {workflow} on {branch} until it changes",
   "work.wroteLast": {
     one: "You wrote last · waiting for an answer",
@@ -280,7 +280,7 @@ export const en = {
   "row.more.label": "More actions",
 
   "events.ruleAdded": "Added rule “{rule}”.",
-  "work.approved": "Approved #{number}",
+  "work.approved": "Approved {reference}",
   "events.aRule": "a rule",
   "events.rulesError": "rules.yaml has an error; the last good rules apply.",
   "events.reviewRules": "Review rules",

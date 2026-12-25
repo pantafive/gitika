@@ -9,3 +9,10 @@ test("every error a form shows is a sentence", () => {
     }
   }
 });
+
+test("a text takes a reference, whose sign depends on the forge, and not a number", () => {
+  assert.deepEqual(
+    Object.entries(en).filter(([, text]) => /[#!]\{/.test(text)),
+    [],
+  );
+});

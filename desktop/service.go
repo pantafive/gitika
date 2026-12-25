@@ -150,6 +150,8 @@ type Service struct {
 	agents  *agentWatch
 	// polls are the poll loop and the fetches it started, which shutdown waits for so no save outlives it.
 	polls sync.WaitGroup
+	// renewals are the sign-ins being renewed, which shutdown waits for longer than for the rest of a poll.
+	renewals sync.WaitGroup
 	// Serialises mutations that touch the keychain or the settings file, so that slow I/O
 	// (a keychain prompt waiting for the user) never holds mu and freezes State or the poller.
 	writes sync.Mutex
@@ -200,7 +202,12 @@ type Service struct {
 	agentAcks      map[sessionKey]agentAck
 }
 
-const shutdownGrace = 3 * time.Second
+// Quitting waits for the polls shutdownGrace, since a keychain that asks to be unlocked takes no cancelling, and for a
+// sign-in being renewed renewalGrace more. The updater gives up on an app that takes 30 seconds to quit.
+const (
+	shutdownGrace = 3 * time.Second
+	renewalGrace  = 22 * time.Second
+)
 
 func NewService(deps Dependencies) *Service {
 	s := &Service{deps: deps, refresh: make(chan struct{}, 1), ctx: context.Background(), matches: rules.NewMatches(nil)}
@@ -287,15 +294,11 @@ func (s *Service) ServiceStartup(ctx context.Context, _ application.ServiceOptio
 func (s *Service) ServiceShutdown() error {
 	s.agents.mailboxes.close()
 	s.agents.sessions.close()
-	stopped := make(chan struct{})
-	go func() {
-		s.polls.Wait()
-		close(stopped)
-	}()
-	select {
-	case <-stopped:
-	case <-time.After(shutdownGrace):
+	if !endsWithin(&s.polls, shutdownGrace) {
 		s.deps.Logger.Warn("quitting while a poll still waits")
+		if !endsWithin(&s.renewals, renewalGrace) {
+			s.deps.Logger.Warn("quitting while a sign-in is still being renewed")
+		}
 	}
 	s.saveSyncs(0)
 	s.saveMatches(0)
@@ -306,6 +309,20 @@ func (s *Service) ServiceShutdown() error {
 		return nil
 	}
 	return <-rulesWatch
+}
+
+func endsWithin(work *sync.WaitGroup, limit time.Duration) bool {
+	ended := make(chan struct{})
+	go func() {
+		work.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+		return true
+	case <-time.After(limit):
+		return false
+	}
 }
 
 func (s *Service) claudeCodeStatus() claudecode.Status {

@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pantafive/gitika/gitlab"
+	"github.com/pantafive/gitika/signin"
 	"github.com/pantafive/gitika/watch"
 )
 
@@ -78,7 +79,11 @@ func newWatchForgeUnder(t *testing.T, install string) (*watchForge, *gitlab.Watc
 	t.Cleanup(server.Close)
 	fake.origin = server.URL + install
 	account := forge.Account{ID: watchAccount, Forge: forge.GitLab, BaseURL: fake.origin + "/api/v4", Login: "jane-doe"}
-	return fake, gitlab.NewWatcher(account, testToken, server.Client())
+	return fake, newWatcher(account, server.Client())
+}
+
+func newWatcher(account forge.Account, httpClient *http.Client) *gitlab.Watcher {
+	return gitlab.NewWatcher(gitlab.New(account, signin.Credential{AccessToken: testToken, Source: signin.SourceBrowser}, httpClient))
 }
 
 func (f *watchForge) answer(t *testing.T, w http.ResponseWriter, r *http.Request) {
@@ -232,15 +237,22 @@ func TestACommentThatBecameAThreadIsNotReportedAgain(t *testing.T) {
 }
 
 func TestANewTokenKeepsWhatTheWatcherSaw(t *testing.T) {
-	fake, watcher := newWatchForge(t)
+	fake, _ := newWatchForge(t)
+	account := forge.Account{ID: watchAccount, Forge: forge.GitLab, BaseURL: fake.origin + "/api/v4", Login: "jane-doe"}
+	clients := gitlab.NewClients(http.DefaultClient)
+	connect := func(token string) {
+		clients.Connect(account, signin.Credential{AccessToken: token, Source: signin.SourceBrowser})
+	}
+	connect(testToken)
+	watcher := clients.Watcher(account)
 	poll(t, watcher, valveMR)
 	fake.head = headJSON("mergeRequestHead", 10, nil)
 	fake.notes = []string{watchedNote("2", "sam-lee", "comment", nil)}
-	watcher.Renew("revoked")
+	connect("revoked")
 	_, err := watcher.Poll(t.Context(), []watch.Topic{valveMR})
 	require.ErrorIs(t, err, forge.ErrUnauthorized)
 
-	watcher.Renew(testToken)
+	connect(testToken)
 
 	assert.Len(t, poll(t, watcher, valveMR), 1)
 }

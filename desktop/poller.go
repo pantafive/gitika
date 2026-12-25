@@ -300,6 +300,8 @@ func (s *Service) renew(ctx context.Context, account forge.Account, credential s
 	}
 	// The forge drops the old tokens before it answers, so giving up on the answer, as quitting does with the poll,
 	// would lose the sign-in.
+	s.renewals.Add(1)
+	defer s.renewals.Done()
 	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.deps.FetchTimeout)
 	defer cancel()
 	renewed, err := refresher.Refresh(refreshCtx, credential.RefreshToken)

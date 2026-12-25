@@ -33,12 +33,9 @@ const (
 const errNotApprover = "GitLab refused the approval: you are not an eligible approver of this merge request"
 
 type Client struct {
-	account forge.Account
-	token   atomic.Pointer[string]
-	// GitLab takes an OAuth access token, which browser sign-in gets, only as a bearer token, and a personal
-	// access token in PRIVATE-TOKEN.
-	isOAuth bool
-	http    *http.Client
+	account    forge.Account
+	credential atomic.Pointer[signin.Credential]
+	http       *http.Client
 	// clockLead is how far the server's clock, by its last answer, is ahead of this computer's.
 	clockLead atomic.Int64
 	pace      pace
@@ -50,13 +47,45 @@ type Client struct {
 }
 
 func New(account forge.Account, credential signin.Credential, httpClient *http.Client) *Client {
-	client := &Client{
-		account: account,
-		isOAuth: credential.Source == signin.SourceBrowser,
-		http:    redirect.ConfinedToOrigin(httpClient),
-	}
-	client.token.Store(&credential.AccessToken)
+	client := &Client{account: account, http: redirect.ConfinedToOrigin(httpClient)}
+	client.credential.Store(&credential)
 	return client
+}
+
+// Clients keeps one client for each account, whatever credential the account has now: its cards and its agents spend
+// one rate limit, and what the client knows of the server outlives a renewal of the sign-in.
+type Clients struct {
+	http *http.Client
+
+	mu        sync.Mutex
+	byAccount map[forge.Account]*Client
+}
+
+func NewClients(httpClient *http.Client) *Clients {
+	return &Clients{http: httpClient, byAccount: map[forge.Account]*Client{}}
+}
+
+// Connect has the account's client send the credential from now on. An account without an ID, whose credential is only
+// being tried, gets a client of its own.
+func (c *Clients) Connect(account forge.Account, credential signin.Credential) *Client {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if client, ok := c.byAccount[account]; ok {
+		client.credential.Store(&credential)
+		return client
+	}
+	client := New(account, credential, c.http)
+	if account.ID != "" {
+		c.byAccount[account] = client
+	}
+	return client
+}
+
+// Watcher reads through the client of an account that is connected.
+func (c *Clients) Watcher(account forge.Account) *Watcher {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return NewWatcher(c.byAccount[account])
 }
 
 func (c *Client) Viewer(ctx context.Context) (string, error) {
@@ -240,10 +269,12 @@ func (c *Client) do(ctx context.Context, method, path string, read func(*http.Re
 }
 
 func (c *Client) doRequest(req *http.Request, read func(*http.Response) error) (err error) {
-	if c.isOAuth {
-		req.Header.Set("Authorization", "Bearer "+*c.token.Load())
+	// GitLab takes an OAuth access token, which browser sign-in gets, only as a bearer token, and a personal
+	// access token in PRIVATE-TOKEN.
+	if credential := c.credential.Load(); credential.Source == signin.SourceBrowser {
+		req.Header.Set("Authorization", "Bearer "+credential.AccessToken)
 	} else {
-		req.Header.Set("PRIVATE-TOKEN", *c.token.Load())
+		req.Header.Set("PRIVATE-TOKEN", credential.AccessToken)
 	}
 	req.Header.Set("Accept", "application/json")
 

@@ -8,11 +8,11 @@
     ExternalLink,
     EyeOff,
   } from "@lucide/svelte";
-  import { Forge, InboxAction, PeopleOutcome, type Rule, Subject } from "../lib/api";
+  import { type Forge, InboxAction, PeopleOutcome, type Rule } from "../lib/api";
   import type { Event } from "../lib/events";
   import { t } from "../lib/i18n";
   import { activityOf } from "../lib/inbox";
-  import { isRun, workReference } from "../lib/needs";
+  import { isRun, numberReference, workReference } from "../lib/needs";
   import { rowKeydown } from "../lib/rows";
   import { quickRules } from "../lib/rules";
   import { ago, subjects } from "../lib/vocabulary";
@@ -92,12 +92,11 @@
   let isHidden = $derived(
     event.type === "notification" && event.item.verdict.inbox === InboxAction.InboxHide,
   );
-  // GitLab writes merge request references as !12.
   let reference = $derived(
     event.type === "departure" && isRun(event.departure.item)
-      ? workReference(event.departure.item, "")
+      ? workReference(event.departure.item, forge)
       : row.number
-        ? `${row.repository}${forge === Forge.GitLab && row.subject === Subject.SubjectPullRequest ? "!" : "#"}${row.number}`
+        ? `${row.repository}${numberReference(row.subject, row.number, forge)}`
         : row.repository,
   );
   let sections: MenuSection[] = $derived(

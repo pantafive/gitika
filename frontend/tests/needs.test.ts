@@ -1,17 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AccountStatus, OpenThread, Subject, WorkItem, WorkReason } from "../src/lib/api.ts";
+import type {
+  AccountStatus,
+  Forge,
+  OpenThread,
+  Subject,
+  WorkItem,
+  WorkReason,
+} from "../src/lib/api.ts";
 import {
   hasProblem,
   isListUnread,
   isUnread,
   needsOf,
   needsSignIn,
+  numberReference,
   staleSince,
   workReference,
 } from "../src/lib/needs.ts";
 
 const account = "github:api.github.com:jane-doe";
+const [github, gitlab] = ["github", "gitlab"] as Forge[];
 
 function work(number: number, reasons: string[], subject = "pull_request"): WorkItem {
   return {
@@ -188,6 +197,22 @@ test("a deployment review stays in your turn while an agent watches and is named
 
   assert.deepEqual(summary(needs), { yourTurn: [8012], waiting: [] });
   assert.deepEqual(needs.withAgent, []);
-  assert.equal(workReference(run, "#"), "octo-org/rocket · Deploy · main");
-  assert.equal(workReference(work(7, ["ciFailed"]), "#"), "octo-org/rocket#7");
+  assert.equal(workReference(run, github), "octo-org/rocket · Deploy · main");
+  assert.equal(workReference(work(7, ["ciFailed"]), github), "octo-org/rocket#7");
+});
+
+test("only a merge request of gitlab is written with an exclamation mark", () => {
+  const [change, issue] = [work(88, []), work(88, [], "issue")];
+
+  assert.deepEqual(
+    [change, issue].map(({ subject, number }) => [
+      numberReference(subject, number, github),
+      numberReference(subject, number, gitlab),
+    ]),
+    [
+      ["#88", "!88"],
+      ["#88", "#88"],
+    ],
+  );
+  assert.equal(workReference(change, gitlab), "octo-org/rocket!88");
 });

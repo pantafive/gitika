@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"net/url"
 	"reflect"
 	"slices"
@@ -17,7 +16,6 @@ import (
 
 	"github.com/pantafive/gitika/forge"
 	"github.com/pantafive/gitika/inbox"
-	"github.com/pantafive/gitika/signin"
 	"github.com/pantafive/gitika/watch"
 )
 
@@ -60,18 +58,16 @@ type Watcher struct {
 	putOff map[watch.Topic]time.Time
 }
 
-// NewWatcher sends the token as a bearer token, which GitLab takes for a personal access token too.
-func NewWatcher(account forge.Account, token string, httpClient *http.Client) *Watcher {
+func NewWatcher(client *Client) *Watcher {
 	return &Watcher{
-		client:    New(account, signin.Credential{AccessToken: token, Source: signin.SourceBrowser}, httpClient),
+		client:    client,
 		snapshots: map[watch.Topic]topicSnapshot{},
 		putOff:    map[watch.Topic]time.Time{},
 	}
 }
 
-func (w *Watcher) Renew(token string) {
-	w.client.token.Store(&token)
-}
+// Renew has nothing left to do: Clients.Connect gave the token to the client the watcher shares.
+func (*Watcher) Renew(string) {}
 
 // topicHead changes with whatever may be an event. A comment, an approval or a label moves updatedAt at most once a
 // minute, a pipeline or a merge conflict never.
