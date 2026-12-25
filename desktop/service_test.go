@@ -1583,6 +1583,32 @@ func TestService_QuittingDuringARefreshKeepsTheNewCredential(t *testing.T) {
 	assert.Equal(t, "fresh", h.tokens.stored()[janeOnGitLab.ID].AccessToken)
 }
 
+func TestService_ARenewalOfARemovedAccountLeavesTheOneAddedAgainAlone(t *testing.T) {
+	refresher := &slowRefresher{asked: make(chan struct{}), answer: make(chan signin.Credential, 1)}
+	provider := newProvider()
+	provider.login = janeOnGitLab.Login
+	h := newHarness(t, setup{
+		settings: withAccounts(janeOnGitLab),
+		credentials: map[forge.AccountID]signin.Credential{
+			janeOnGitLab.ID: {AccessToken: "stale", RefreshToken: "refresh", ExpiresAt: syncTime.Add(time.Minute)},
+		},
+		providers:  map[forge.AccountID]*fakeProvider{janeOnGitLab.ID: provider},
+		newcomer:   provider,
+		refreshers: map[forge.Kind]signin.Refresher{forge.GitLab: refresher},
+	})
+	h.start(t)
+	<-refresher.asked
+	require.NoError(t, h.service.RemoveAccount(janeOnGitLab.ID))
+	_, err := h.service.AddAccount(desktop.NewAccount{Forge: forge.GitLab, BaseURL: janeOnGitLab.BaseURL, Token: "glpat-new"})
+	require.NoError(t, err)
+
+	refresher.answer <- signin.Credential{AccessToken: "fresh", RefreshToken: "next"}
+	h.stop()
+
+	assert.Equal(t, signin.Credential{AccessToken: "glpat-new"}, h.tokens.stored()[janeOnGitLab.ID])
+	assert.NotContains(t, h.connections(), signin.Credential{AccessToken: "fresh", RefreshToken: "next"})
+}
+
 func TestService_LongLivedCredentialIsNotRefreshed(t *testing.T) {
 	refresher := &fakeRefresher{credential: signin.Credential{AccessToken: "fresh"}}
 	h := newHarness(t, setup{
