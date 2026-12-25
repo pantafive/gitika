@@ -32,8 +32,8 @@ var english = map[string]string{
 	"error.update_location":              "Gitika cannot replace itself where it is now; move it to the Applications folder or reinstall it",
 	"error.update_failed":                "the update was not installed; this version keeps working",
 
-	"sign_in.done":        "Signed in to GitLab",
-	"sign_in.done.hint":   "You can close this tab and go back to Gitika.",
+	"sign_in.done":        "Go back to Gitika",
+	"sign_in.done.hint":   "Gitika is finishing the sign-in. You can close this tab.",
 	"sign_in.failed":      "Not signed in",
 	"sign_in.failed.hint": "Go back to Gitika to try again.",
 

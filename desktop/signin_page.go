@@ -13,7 +13,8 @@ var signInPageSource string
 
 var signInPageTemplate = template.Must(template.New("sign-in").Parse(signInPageSource))
 
-// SignInPage is what the browser ends on after a sign-in, err being why it failed.
+// SignInPage is what the browser ends on once GitLab has answered, err being why a sign-in failed. The account is read
+// and saved after that, so the page promises no more than the way back.
 func SignInPage(err error) []byte {
 	language, outcome := i18n.Resolve(""), "done"
 	if err != nil {
