@@ -133,3 +133,35 @@ func TestCancelledRequestWaitingForWriterDoesNotPost(t *testing.T) {
 	require.ErrorAs(t, err, &timeout)
 	assert.True(t, timeout.Timeout(), "cancelled status must not reach the app transport")
 }
+
+func TestCallDialsAgainWhenTheConnectionIsLostBeforeTheGreeting(t *testing.T) {
+	connections := make(chan net.Conn, 2)
+	var readers sync.WaitGroup
+	link := &appLink{
+		dial: func() (net.Conn, error) {
+			client, app := net.Pipe()
+			connections <- app
+			return client, nil
+		},
+		readers: &readers,
+	}
+	t.Cleanup(func() { _ = link.close(); readers.Wait() })
+	done := make(chan error, 1)
+	go func() { _, err := link.call(t.Context(), agentwire.Request{Op: agentwire.OpList}); done <- err }()
+	var request agentwire.Request
+	lost := <-connections
+	require.NoError(t, json.NewDecoder(lost).Decode(&request))
+	require.NoError(t, lost.Close())
+
+	select {
+	case app := <-connections:
+		decoder, encoder := json.NewDecoder(app), json.NewEncoder(app)
+		for range 2 {
+			require.NoError(t, decoder.Decode(&request))
+			require.NoError(t, encoder.Encode(agentwire.Message{Response: &agentwire.Response{ID: request.ID}}))
+		}
+		require.NoError(t, <-done)
+	case err := <-done:
+		t.Fatalf("the call gave up: %v", err)
+	}
+}

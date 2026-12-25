@@ -64,6 +64,11 @@ func (l *appLink) call(ctx context.Context, req agentwire.Request) (agentwire.Re
 			return agentwire.Response{}, err
 		}
 		conn, connectErr := l.ready(ctx)
+		// The connection known until now was lost, as when the app has just restarted; the app itself may be back.
+		if errors.Is(connectErr, net.ErrClosed) {
+			err = connectErr
+			continue
+		}
 		if connectErr != nil {
 			return agentwire.Response{}, connectErr
 		}
