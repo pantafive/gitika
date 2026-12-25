@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,6 +70,15 @@ func TestQueueOnWindowsKeepsEventTextOutOfABatchFile(t *testing.T) {
 		name: filepath.Join("nodejs", "node.exe"),
 		args: []string{script, "queue", "--thread", "019a-thread", "--message", message},
 	}}, runner.runs)
+}
+
+func TestStatusTellsACodexThatIsNotNpmsFromNoCodex(t *testing.T) {
+	batch := filepath.Join(t.TempDir(), "pnpm", "codex.cmd")
+	cli := NewCLI("windows", t.TempDir(), func(string) string { return "" }, (&scriptedRunner{}).run, nil)
+	cli.lookPath = func(string) (string, error) { return batch, nil }
+	setup := NewSetup(SetupOptions{CLI: cli, Home: t.TempDir(), GOOS: "windows", Logger: slog.New(slog.DiscardHandler), Executable: `C:\Gitika\gitika.exe`})
+
+	assert.Contains(t, setup.Status(t.Context()).Error, "cannot run the Codex at "+batch)
 }
 
 func TestQueueReportsCodexRefusal(t *testing.T) {
