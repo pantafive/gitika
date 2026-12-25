@@ -2,7 +2,7 @@
 
 A menu bar app that turns GitHub and GitLab notifications into a short list of things that need you. Banners follow that list: something entering it notifies once, and leaving it is quiet. Rules hide CI chatter and bot noise in the event stream; "your turn" cards show the pull requests where someone is waiting for your answer. Several accounts at once, including GitHub Enterprise and self-hosted GitLab.
 
-Status: early. macOS 13.3 or later. More at [gitika.app](https://gitika.app).
+Status: early. More at [gitika.app](https://gitika.app).
 
 <p align="center">
   <picture>
@@ -34,7 +34,7 @@ The window has four tabs: **Needs you**, **Events**, **Rules** and **Settings**.
 - CI status on open pull requests, and CI notifications that open the failed run itself.
 - Nothing to mark read or done, and your forge inbox stays yours: Gitika notes in Events why a notification is outdated and writes to GitHub or GitLab only when you act or a rule you set marks read. Approving a pull request also marks its notifications done.
 - Coding agents can watch the pull request and issues they work on, and manage the rules on request.
-- Sign in through the browser, reuse the GitHub CLI's login, or paste a token. Tokens live in the macOS keychain.
+- Sign in through the browser, reuse the GitHub CLI's login, or paste a token. Tokens live in the system keychain.
 
 ## Rules
 

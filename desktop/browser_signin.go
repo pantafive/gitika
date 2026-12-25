@@ -37,9 +37,6 @@ func (s *Service) StartSignIn(kind forge.Kind) error {
 	s.deps.Events.Emit(EventInboxChanged)
 
 	challenge, err := flow.Start(ctx)
-	if errors.Is(err, signin.ErrUnavailable) {
-		err = (&applicationError{code: errSignInUnavailable.code, forge: kind}).withCause(err)
-	}
 	if err != nil {
 		s.endSignIn(attempt, "", err)
 		return fmt.Errorf("start sign-in: %w", err)
@@ -63,7 +60,7 @@ func (s *Service) CancelSignIn() {
 	})
 }
 
-func (s *Service) awaitSignIn(ctx context.Context, attempt uint64, kind forge.Kind, flow signin.DeviceFlow, challenge signin.Challenge) {
+func (s *Service) awaitSignIn(ctx context.Context, attempt uint64, kind forge.Kind, flow signin.Flow, challenge signin.Challenge) {
 	credential, err := flow.Poll(ctx, challenge)
 	if ctx.Err() != nil {
 		// Cancelled by CancelSignIn, a newer sign-in or shutdown, each of which owns the status now.

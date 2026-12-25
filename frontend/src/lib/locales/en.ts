@@ -470,11 +470,13 @@ export const en = {
   "settings.banners.hint": "Muted and hidden notifications never raise a system notification.",
 
   "signIn.lead": "Confirm this code in your browser",
+  "signIn.lead.browser": "Continue in your browser",
   "signIn.code": "Sign-in code",
   "signIn.copied": "Copied",
   "signIn.copy": "Copy code",
   "signIn.waiting": "Waiting for {forge} · {countdown} left",
   "signIn.expired": "The code has expired",
+  "signIn.expired.browser": "The sign-in has expired",
   "signIn.reopen": "Open browser again",
 
   "chips.remove": "Remove {value}",

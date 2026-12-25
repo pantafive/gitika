@@ -253,14 +253,14 @@ func connector(httpClient *http.Client, logger *slog.Logger) func(forge.Account,
 	}
 }
 
-func signInMethods(httpClient *http.Client) (map[forge.Kind]signin.DeviceFlow, map[forge.Kind]signin.Refresher) {
-	flows := map[forge.Kind]signin.DeviceFlow{}
+func signInMethods(httpClient *http.Client) (map[forge.Kind]signin.Flow, map[forge.Kind]signin.Refresher) {
+	flows := map[forge.Kind]signin.Flow{}
 	refreshers := map[forge.Kind]signin.Refresher{}
 	if gitHubClientID != "" {
 		flows[forge.GitHub] = github.NewDeviceFlow(forge.GitHub.PublicAPI(), gitHubClientID, httpClient)
 	}
 	if gitLabClientID != "" {
-		flow := gitlab.NewDeviceFlow(forge.GitLab.PublicAPI(), gitLabClientID, httpClient, time.Now)
+		flow := gitlab.NewBrowserSignIn(forge.GitLab.PublicAPI(), gitLabClientID, httpClient, time.Now, desktop.SignInPage)
 		flows[forge.GitLab] = flow
 		refreshers[forge.GitLab] = flow
 	}

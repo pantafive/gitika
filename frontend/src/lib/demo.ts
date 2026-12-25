@@ -50,7 +50,7 @@ const signInLifetime = 15 * minute;
 const deviceVerification: Record<Forge, string> = {
   [Forge.$zero]: "",
   [Forge.GitHub]: "https://github.com/login/device",
-  [Forge.GitLab]: "https://gitlab.com/oauth/device",
+  [Forge.GitLab]: "https://gitlab.com/oauth/authorize",
 };
 
 const graphQLHourlyLimit = 5000;
@@ -334,7 +334,7 @@ export class DemoBackend implements Backend {
     clearTimeout(this.signInTimer);
     this.signIn = {
       forge,
-      userCode: this.signInContent.userCode,
+      userCode: forge === Forge.GitLab ? "" : this.signInContent.userCode,
       verificationUrl: deviceVerification[forge],
       expiresAt: new Date(Date.now() + signInLifetime).toISOString(),
       isActive: true,

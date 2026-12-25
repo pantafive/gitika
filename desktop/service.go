@@ -95,7 +95,7 @@ type Dependencies struct {
 	Tokens    TokenStore
 	Connect   func(account forge.Account, credential signin.Credential) Provider
 	// Browser sign-in per forge, for its public host only; a forge without a flow keeps the token form.
-	SignIn     map[forge.Kind]signin.DeviceFlow
+	SignIn     map[forge.Kind]signin.Flow
 	Refreshers map[forge.Kind]signin.Refresher
 	Notifier   Notifier
 	Events     Emitter

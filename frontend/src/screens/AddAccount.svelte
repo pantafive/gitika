@@ -52,7 +52,7 @@
   $effect(() => {
     if (signIn.isActive) {
       accountsBeforeSignIn ??= new Set(store.accounts.map((account) => account.id));
-      if (untrack(() => copiedCode) !== signIn.userCode) {
+      if (signIn.userCode && untrack(() => copiedCode) !== signIn.userCode) {
         untrack(copyCode);
       }
       return;
@@ -66,7 +66,7 @@
       return;
     }
     const isNew = store.accounts.some((account) => !known.has(account.id));
-    store.announce(
+    store.announceOnReturn(
       t(isNew ? "addAccount.signedIn" : "addAccount.signedInAgain", { login: signIn.signedIn }),
     );
     onclose();

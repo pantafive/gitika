@@ -583,7 +583,7 @@ type setup struct {
 	workProviders    map[forge.AccountID]*workProvider
 	byToken          map[string]*fakeProvider
 	newcomer         *fakeProvider
-	flows            map[forge.Kind]signin.DeviceFlow
+	flows            map[forge.Kind]signin.Flow
 	refreshers       map[forge.Kind]signin.Refresher
 	refused          bool
 	// rulesYAML, when set, is the rules file on disk before the service starts.
@@ -1434,7 +1434,7 @@ func signInSettled(state desktop.State) bool {
 func TestService_SignInForgesListsOnlyForgesWithAFlow(t *testing.T) {
 	h := newHarness(t, setup{
 		settings: settings.Default(),
-		flows:    map[forge.Kind]signin.DeviceFlow{forge.GitLab: newDeviceFlow("WDJB-MJHT")},
+		flows:    map[forge.Kind]signin.Flow{forge.GitLab: newDeviceFlow("WDJB-MJHT")},
 	})
 
 	h.start(t)
@@ -1452,23 +1452,9 @@ func TestService_StartSignInRefusesForgeWithoutFlow(t *testing.T) {
 	assert.Equal(t, desktop.SignInStatus{}, h.service.State().SignIn)
 }
 
-func TestService_StartSignInExplainsAForgeThatRefusesTheApplication(t *testing.T) {
-	flow := newDeviceFlow("")
-	flow.startErr = fmt.Errorf("access_denied: %w", signin.ErrUnavailable)
-	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.DeviceFlow{forge.GitLab: flow}})
-	h.start(t)
-
-	require.Error(t, h.service.StartSignIn(forge.GitLab))
-
-	failure := h.service.State().SignIn.Error
-	require.NotNil(t, failure)
-	assert.Equal(t, desktop.FailureSignInUnavailable, failure.Code)
-	assert.Equal(t, forge.GitLab, failure.Forge)
-}
-
 func TestService_StartSignInShowsCodeAndOpensVerificationPage(t *testing.T) {
 	flow := newDeviceFlow("WDJB-MJHT")
-	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.DeviceFlow{forge.GitHub: flow}})
+	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.Flow{forge.GitHub: flow}})
 	h.start(t)
 
 	err := h.service.StartSignIn(forge.GitHub)
@@ -1491,7 +1477,7 @@ func TestService_ApprovedSignInAddsAccountAndClearsStatus(t *testing.T) {
 	h := newHarness(t, setup{
 		settings: settings.Default(),
 		newcomer: newcomer,
-		flows:    map[forge.Kind]signin.DeviceFlow{forge.GitHub: flow},
+		flows:    map[forge.Kind]signin.Flow{forge.GitHub: flow},
 	})
 	h.start(t)
 	require.NoError(t, h.service.StartSignIn(forge.GitHub))
@@ -1510,7 +1496,7 @@ func TestService_ApprovedSignInAddsAccountAndClearsStatus(t *testing.T) {
 
 func TestService_DeclinedSignInReportsError(t *testing.T) {
 	flow := newDeviceFlow("WDJB-MJHT")
-	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.DeviceFlow{forge.GitHub: flow}})
+	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.Flow{forge.GitHub: flow}})
 	h.start(t)
 	require.NoError(t, h.service.StartSignIn(forge.GitHub))
 
@@ -1530,7 +1516,7 @@ func TestService_DeclinedSignInReportsError(t *testing.T) {
 
 func TestService_CancelSignInStopsPollingAndClearsStatus(t *testing.T) {
 	flow := newDeviceFlow("WDJB-MJHT")
-	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.DeviceFlow{forge.GitHub: flow}})
+	h := newHarness(t, setup{settings: settings.Default(), flows: map[forge.Kind]signin.Flow{forge.GitHub: flow}})
 	h.start(t)
 	require.NoError(t, h.service.StartSignIn(forge.GitHub))
 
@@ -1545,7 +1531,7 @@ func TestService_NewSignInCancelsPrevious(t *testing.T) {
 	second := newDeviceFlow("SECOND-CODE")
 	h := newHarness(t, setup{
 		settings: settings.Default(),
-		flows:    map[forge.Kind]signin.DeviceFlow{forge.GitHub: first, forge.GitLab: second},
+		flows:    map[forge.Kind]signin.Flow{forge.GitHub: first, forge.GitLab: second},
 	})
 	h.start(t)
 	require.NoError(t, h.service.StartSignIn(forge.GitHub))

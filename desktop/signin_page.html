@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="{{.Language}}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <title>{{.Title}} · Gitika</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --window: rgb(246 246 246);
+        --label: rgb(0 0 0 / 0.85);
+        --label-secondary: rgb(0 0 0 / 0.5);
+        --accent: #ff4f8b;
+        font: 15px / 1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --window: rgb(30 30 32);
+          --label: rgb(255 255 255 / 0.86);
+          --label-secondary: rgb(255 255 255 / 0.55);
+          --accent: #ff6b9d;
+        }
+      }
+      body {
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        min-height: 100vh;
+        margin: 0;
+        background: var(--window);
+        color: var(--label);
+        text-align: center;
+      }
+      h1 {
+        margin: 16px 0 4px;
+        font-size: 20px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0 0 12vh;
+        color: var(--label-secondary);
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="64" height="64" viewBox="-20 -20 520 680" aria-hidden="true">
+      <path fill="currentColor" fill-rule="evenodd" d="M218.56 55.75A32 32 0 1 1 261.44 55.75A132 132 0 0 1 372 186A198 198 0 0 0 429.99 326H50.01A198 198 0 0 0 108 186A132 132 0 0 1 218.56 55.75ZM138 186A228 228 0 0 1 109.71 296H370.29A228 228 0 0 1 342 186A102 102 0 0 0 138 186ZM138.94 431.69A170 22 0 1 1 341.06 431.69Q350.2 452.7 355.33 482.4A240 78 0 0 0 480 414C480 380 402 353 314 353C280 353 268 374 240 374C212 374 200 353 166 353C78 353 0 380 0 414A240 78 0 0 0 124.67 482.4Q129.8 452.7 138.94 431.69Z"/>
+      <path fill="var(--accent)" fill-rule="evenodd" d="M182 416H298C320 416 338 480 338 536A98 98 0 0 1 142 536C142 480 160 416 182 416ZM229 472H251V566H229Z"/>
+    </svg>
+    <h1>{{.Title}}</h1>
+    <p>{{.Hint}}</p>
+  </body>
+</html>

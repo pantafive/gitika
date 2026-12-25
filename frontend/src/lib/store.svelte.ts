@@ -212,6 +212,25 @@ export class Store {
     }, noticeDuration);
   }
 
+  // announceOnReturn keeps the message until the person, who is in the browser, is back and had time to read it.
+  announceOnReturn(message: string): void {
+    this.announce(message);
+    if (document.hasFocus()) {
+      return;
+    }
+    clearTimeout(this.#noticeTimer);
+    const notice = this.notice;
+    window.addEventListener(
+      "focus",
+      () => {
+        if (this.notice === notice) {
+          this.announce(message);
+        }
+      },
+      { once: true },
+    );
+  }
+
   async refresh(): Promise<void> {
     await this.#backend.refresh();
     await this.reload();
