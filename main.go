@@ -239,6 +239,11 @@ func main() {
 	app.RegisterService(application.NewServiceWithOptions(service, application.ServiceOptions{MarshalError: desktop.MarshalFailure}))
 	tray = desktop.NewTray(app, desktop.TrayIcons{LightTheme: trayLight, DarkTheme: trayDark, AnyTheme: trayApp}, service)
 
+	run(app, tray, executable, logger)
+}
+
+// run returns when the app quits, and starts the version that took its place, if one did.
+func run(app *application.App, tray *desktop.Tray, executable string, logger *slog.Logger) {
 	var isReplaced atomic.Bool
 	go quitWhenReplaced(app, tray, executable, &isReplaced)
 	if err := app.Run(); err != nil {
