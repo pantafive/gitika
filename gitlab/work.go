@@ -201,15 +201,17 @@ func (c *Client) pipelineState(ctx context.Context, ref inbox.SubjectRef) (inbox
 type workSearch struct {
 	path    string
 	subject inbox.Subject
-	filter  string
+	filter  url.Values
 }
 
 func (c *Client) workRefs(ctx context.Context) ([]inbox.SubjectRef, error) {
+	// gitlab.com refuses scope=all for issues. Merge requests to review still need it: the scope reviews_for_me is
+	// unknown to servers before GitLab 19.
 	searches := []workSearch{
-		{"/merge_requests", inbox.SubjectPullRequest, "author_username"},
-		{"/merge_requests", inbox.SubjectPullRequest, "assignee_username"},
-		{"/merge_requests", inbox.SubjectPullRequest, "reviewer_username"},
-		{"/issues", inbox.SubjectIssue, "assignee_username"},
+		{"/merge_requests", inbox.SubjectPullRequest, url.Values{"scope": {"created_by_me"}}},
+		{"/merge_requests", inbox.SubjectPullRequest, url.Values{"scope": {"assigned_to_me"}}},
+		{"/merge_requests", inbox.SubjectPullRequest, url.Values{"scope": {"all"}, "reviewer_username": {c.account.Login}}},
+		{"/issues", inbox.SubjectIssue, url.Values{"scope": {"assigned_to_me"}}},
 	}
 	install, err := url.Parse(strings.TrimSuffix(strings.TrimRight(c.account.BaseURL, "/"), "/api/v4"))
 	if err != nil {
@@ -233,10 +235,8 @@ func (c *Client) workRefs(ctx context.Context) ([]inbox.SubjectRef, error) {
 }
 
 func (c *Client) searchWork(ctx context.Context, search workSearch, installPath string) ([]inbox.SubjectRef, error) {
-	query := url.Values{
-		"scope": {"all"}, "state": {"opened"}, search.filter: {c.account.Login},
-		"page": {"1"}, "per_page": {"100"},
-	}
+	query := url.Values{"state": {"opened"}, "page": {"1"}, "per_page": {"100"}}
+	maps.Copy(query, search.filter)
 	var refs []inbox.SubjectRef
 	for pageNumber := 1; ; {
 		var page []workListing

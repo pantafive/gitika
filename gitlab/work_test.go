@@ -70,3 +70,48 @@ func TestWorkUsesCurrentGitLabReviewerState(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, inbox.Absent, states[ref].Review)
 }
+
+func TestWorkListsIssuesWithoutTheScopeGitLabComRefuses(t *testing.T) {
+	const listed = `[{"iid":%d,"web_url":"https://gitlab.example.com/octo-group/rocket/-/%s/%[1]d"}]`
+	client := newForge(t, map[string]http.HandlerFunc{
+		"GET /api/v4/merge_requests": func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Query().Get("scope") {
+			case "created_by_me":
+				writeBody(t, w, fmt.Sprintf(listed, 1, "merge_requests"))
+			case "assigned_to_me":
+				writeBody(t, w, fmt.Sprintf(listed, 2, "merge_requests"))
+			default:
+				assert.Equal(t, "jane-doe", r.URL.Query().Get("reviewer_username"))
+				writeBody(t, w, fmt.Sprintf(listed, 3, "merge_requests"))
+			}
+		},
+		"GET /api/v4/issues": func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("scope") != "assigned_to_me" {
+				http.Error(w, "{\"message\":\"400 Bad request - `scope=all` is not supported on this endpoint.\"}", http.StatusBadRequest)
+				return
+			}
+			writeBody(t, w, fmt.Sprintf(listed, 4, "work_items"))
+		},
+		"POST /api/graphql": func(w http.ResponseWriter, _ *http.Request) {
+			const details = `{"target":{"iid":"%d","title":"Tune valve","state":"opened","webUrl":"https://gitlab.example.com/octo-group/rocket"}}`
+			targets := make([]any, 0, 4)
+			for number := range 4 {
+				targets = append(targets, fmt.Sprintf(details, number+1))
+			}
+			writeBody(t, w, fmt.Sprintf(`{"data":{"p0":%s,"p1":%s,"p2":%s,"p3":%s}}`, targets...))
+		},
+	})
+	work, err := client.Work(context.Background())
+	require.NoError(t, err)
+	found := make([]inbox.SubjectRef, 0, len(work))
+	for _, item := range work {
+		found = append(found, item.SubjectRef)
+	}
+	const repo = "octo-group/rocket"
+	assert.ElementsMatch(t, []inbox.SubjectRef{
+		{Repository: repo, Subject: inbox.SubjectPullRequest, Number: 1},
+		{Repository: repo, Subject: inbox.SubjectPullRequest, Number: 2},
+		{Repository: repo, Subject: inbox.SubjectPullRequest, Number: 3},
+		{Repository: repo, Subject: inbox.SubjectIssue, Number: 4},
+	}, found)
+}
