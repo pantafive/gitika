@@ -24,7 +24,6 @@ import (
 	"github.com/pantafive/gitika/agentdelivery"
 	"github.com/pantafive/gitika/agentmcp"
 	"github.com/pantafive/gitika/attention"
-	"github.com/pantafive/gitika/bell"
 	"github.com/pantafive/gitika/claudecode"
 	"github.com/pantafive/gitika/codex"
 	"github.com/pantafive/gitika/desktop"
@@ -66,6 +65,14 @@ var toolDirectories = []string{"/opt/homebrew/bin", "/usr/local/bin"}
 //
 //go:embed build/darwin/update-requirement.txt
 var updateRequirement string
+
+// The bell of build/appicon.icon on a transparent 44 px square, scaled by 0.0592, centred, 5.4 px from the top.
+//
+//go:embed build/tray-light.png
+var trayLight []byte
+
+//go:embed build/tray-dark.png
+var trayDark []byte
 
 //go:embed all:frontend/dist
 var assets embed.FS
@@ -209,12 +216,7 @@ func main() {
 		WakeChat:   orca.NewCLI(orca.ExecRunner(home, orca.DefaultPaths()...)).Wake,
 	})
 	app.RegisterService(application.NewServiceWithOptions(service, application.ServiceOptions{MarshalError: desktop.MarshalFailure}))
-	trayIcons, err := renderTrayIcons()
-	if err != nil {
-		logger.Error("tray icon unavailable", "error", err)
-		os.Exit(1)
-	}
-	tray = desktop.NewTray(app, trayIcons, service)
+	tray = desktop.NewTray(app, desktop.TrayIcons{LightTheme: trayLight, DarkTheme: trayDark}, service)
 
 	if err := app.Run(); err != nil {
 		logger.Error("application stopped", "error", err)
@@ -319,16 +321,4 @@ func runHook(kind string, started time.Time, stateDirectory string, logger *slog
 		logger.Error("hook failed", "error", err)
 	}
 	return code
-}
-
-func renderTrayIcons() (desktop.TrayIcons, error) {
-	light, err := bell.TrayPNG(bell.Light)
-	if err != nil {
-		return desktop.TrayIcons{}, err
-	}
-	dark, err := bell.TrayPNG(bell.Dark)
-	if err != nil {
-		return desktop.TrayIcons{}, err
-	}
-	return desktop.TrayIcons{LightTheme: light, DarkTheme: dark}, nil
 }

@@ -154,21 +154,17 @@ tasks:
       - wails3 generate bindings -f '{{.BUILD_FLAGS}}' -clean=true{{if eq .OBFUSCATED "true"}} -obfuscated{{end}} -ts -i
 
   generate:icons:
-    summary: Draws the app icon and DMG background from the bell's geometry, then derives the Windows `.ico`, the Mac `.icns` and, on macOS, `Assets.car` from `appicon.icon`. None of these images are committed.
+    summary: Derives the Windows `.ico`, the Mac `.icns` and, on macOS, `Assets.car` from `appicon.png`, which is `appicon.svg` rendered at 1024 px, and `appicon.icon`. The derived images are not committed.
     run: once
     dir: build
     sources:
-      - "../bell/*.go"
-      - "icons/generate.go"
-      - "appicon.icon/icon.json"
-    generates:
       - "appicon.png"
-      - "darwin/dmg-background.png"
+      - "appicon.icon/**/*"
+    generates:
       - "darwin/icons.icns"
       - "darwin/Assets.car"
       - "windows/icon.ico"
     cmds:
-      - go run ./icons/generate.go
       - wails3 generate icons -input appicon.png -macfilename darwin/icons.icns -windowsfilename windows/icon.ico -iconcomposerinput appicon.icon -macassetdir darwin
 
   dev:frontend:
