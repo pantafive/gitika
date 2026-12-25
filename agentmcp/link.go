@@ -16,6 +16,9 @@ import (
 
 var (
 	errAppUnreachable = errors.New("app socket unreachable")
+	// errConnectionLost means that a connection the app had accepted broke before it carried a request. The app may
+	// have just restarted, so it is worth dialing again.
+	errConnectionLost = fmt.Errorf("%w: connection lost", errAppUnreachable)
 	errLinkClosed     = errors.New("server is shutting down")
 )
 
@@ -23,11 +26,11 @@ type appInitializationError string
 
 func (err appInitializationError) Error() string { return string(err) }
 
-func appConnectionFailure(err error) error {
+func connectionLost(err error) error {
 	if _, ok := errors.AsType[appInitializationError](err); ok {
 		return err
 	}
-	return fmt.Errorf("%w: %w", errAppUnreachable, err)
+	return fmt.Errorf("%w: %w", errConnectionLost, err)
 }
 
 // appLink keeps one transport and its last acknowledged app snapshot.
@@ -58,14 +61,13 @@ type backoff struct {
 }
 
 func (l *appLink) call(ctx context.Context, req agentwire.Request) (agentwire.Response, error) {
-	var err error
+	err := connectionLost(net.ErrClosed)
 	for range 2 {
 		if err := ctx.Err(); err != nil {
 			return agentwire.Response{}, err
 		}
-		conn, connectErr := l.ready(ctx)
-		// The connection known until now was lost, as when the app has just restarted; the app itself may be back.
-		if errors.Is(connectErr, net.ErrClosed) {
+		conn, connectErr := l.greeted(ctx)
+		if errors.Is(connectErr, errConnectionLost) {
 			err = connectErr
 			continue
 		}
@@ -83,19 +85,19 @@ func (l *appLink) call(ctx context.Context, req agentwire.Request) (agentwire.Re
 		}
 		req.ID = l.takeIDLocked()
 		l.mu.Unlock()
-		var replies <-chan agentwire.Response
-		replies, err = conn.request(ctx, req)
-		if err == nil {
+		replies, requestErr := conn.request(ctx, req)
+		if requestErr == nil {
 			return waitForReply(ctx, replies)
 		}
 		if err := ctx.Err(); err != nil {
 			return agentwire.Response{}, err
 		}
-		if _, ok := errors.AsType[appInitializationError](err); ok {
-			return agentwire.Response{}, err
+		if _, ok := errors.AsType[appInitializationError](requestErr); ok {
+			return agentwire.Response{}, requestErr
 		}
+		err = connectionLost(requestErr)
 	}
-	return agentwire.Response{}, appConnectionFailure(err)
+	return agentwire.Response{}, err
 }
 
 func waitForReply(ctx context.Context, replies <-chan agentwire.Response) (agentwire.Response, error) {
@@ -110,8 +112,17 @@ func waitForReply(ctx context.Context, replies <-chan agentwire.Response) (agent
 	}
 }
 
-// ready resolves remembered pause state before any automatic adapter work.
+// ready returns a connection the app has greeted, and dials once more when the connection is lost on the way.
 func (l *appLink) ready(ctx context.Context) (*appConn, error) {
+	conn, err := l.greeted(ctx)
+	if errors.Is(err, errConnectionLost) {
+		return l.greeted(ctx)
+	}
+	return conn, err
+}
+
+// greeted resolves remembered pause state before any automatic adapter work.
+func (l *appLink) greeted(ctx context.Context) (*appConn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -134,10 +145,10 @@ func (l *appLink) ready(ctx context.Context) (*appConn, error) {
 			if initializationError != "" {
 				return nil, initializationError
 			}
-			return nil, appConnectionFailure(net.ErrClosed)
+			return nil, connectionLost(net.ErrClosed)
 		}
 		if err := l.restoreScopes(conn); err != nil {
-			return nil, appConnectionFailure(err)
+			return nil, connectionLost(err)
 		}
 		return conn, nil
 	case <-ctx.Done():
@@ -163,7 +174,7 @@ func (l *appLink) connected() (*appConn, error) {
 	l.mu.Unlock()
 	raw, err := l.dial()
 	if err != nil {
-		return nil, appConnectionFailure(err)
+		return nil, fmt.Errorf("%w: %w", errAppUnreachable, err)
 	}
 	conn := newAppConn(raw)
 	conn.greetingID = hello.ID
@@ -177,7 +188,7 @@ func (l *appLink) connected() (*appConn, error) {
 	l.mu.Unlock()
 	l.readers.Go(func() { l.read(conn) })
 	if err := conn.post(context.Background(), hello); err != nil {
-		return nil, appConnectionFailure(err)
+		return nil, connectionLost(err)
 	}
 	return conn, nil
 }
