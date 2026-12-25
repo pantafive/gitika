@@ -80,6 +80,13 @@ jobs:
           INDICATOR: ${{ matrix.indicator }}
         run: |
           mkdir "$RUNNER_TEMP/Gitika App" && install -m 755 bin/gitika "$RUNNER_TEMP/Gitika App/gitika"
+          # Ubuntu lets only programs with a profile create the user namespaces that the sandbox of WebKitGTK needs; a
+          # package would bring this one.
+          sudo tee /etc/apparmor.d/gitika >/dev/null <<A
+          abi <abi/4.0>,
+          profile gitika "$RUNNER_TEMP/Gitika App/gitika" flags=(unconfined) { userns, }
+          A
+          sudo apparmor_parser -r /etc/apparmor.d/gitika
           PATH=/usr/bin:$PATH timeout 400 dbus-run-session -- e2e/linux.sh ${{ matrix.desktop }} "$RUNNER_TEMP/Gitika App/gitika" pictures
       - if: always()
         run: tail -n 40 pictures/*.log
