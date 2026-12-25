@@ -59,11 +59,16 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 		options.CloseButtonState = application.ButtonHidden
 	}
 	popover := app.Window.NewWithOptions(options)
+	systemTray := app.SystemTray.New()
 	// Notifications switched back on in System Settings should clear the warning the next time the popover opens.
 	popover.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
 		if runtime.GOOS == "darwin" {
 			// Wails positions attached windows at popup-menu level, above the screenshot selection overlay.
 			popover.SetAlwaysOnTop(true)
+		}
+		if runtime.GOOS == "linux" {
+			// X11 window managers place a window when it appears and forget where Wails put it before.
+			_ = systemTray.PositionWindow(popover, popoverOffset)
 		}
 		go service.recheckNotificationAccess()
 		go service.recheckLaunchAtLogin()
@@ -74,7 +79,6 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 		event.Cancel()
 	})
 
-	systemTray := app.SystemTray.New()
 	menu := app.NewMenu()
 	open := menu.Add("").OnClick(func(*application.Context) { systemTray.ShowWindow() })
 	// Some Linux panels show the menu on every click; a click on the menu bar of macOS always opens the popover.

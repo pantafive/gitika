@@ -32,6 +32,7 @@ launch
 "$app"
 window restarted
 window connect
+reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' | grep -i gitika || failed=1
 picture agents-connected
 cp ~/.claude/settings.json "$pictures/claude-settings.json"
 cp ~/.codex/hooks.json "$pictures/codex-hooks.json"
@@ -40,5 +41,9 @@ python "$here/claude.py" "$claude" 18081 "$(cygpath -m "$pictures")/claude.jsonl
 window refresh
 sleep 4
 picture notification
+# The runner keeps notifications quiet; the notification centre still lists them.
+explorer ms-actioncenter:
+sleep 4
+picture notification-centre
 tasklist | grep -i gitika
 exit $failed

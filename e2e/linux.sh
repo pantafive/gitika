@@ -115,8 +115,11 @@ sleep 3
 click 374 312 # Connect Codex
 check "Codex has the hooks" grep -q gitika ~/.codex/hooks.json
 sleep 3
+click 400 490 # Open at login
+check "the app starts at login" grep -r "Gitika App" ~/.config/autostart
+cat ~/.config/autostart/*
 picture agents-connected
 python3 "$here/claude.py" claude 18081 "$pictures/claude.jsonl" || failed=1
-xdotool key ctrl+r sleep 2
+xdotool key ctrl+r sleep 3
 picture notification
 exit $failed
