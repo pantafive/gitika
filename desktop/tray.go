@@ -33,7 +33,6 @@ type Tray struct {
 	language                    i18n.Language
 	open, refresh, update, quit *application.MenuItem
 	icons                       TrayIcons
-	count                       int
 }
 
 func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
@@ -124,10 +123,8 @@ func (t *Tray) render() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	state := t.service.State()
-	if t.count != state.NeedsYou || t.language != state.Language {
-		t.count = state.NeedsYou
-		setTrayCount(t.systemTray, t.icons, state.Language, state.NeedsYou)
-	}
+	// Every time, changed or not: Wails loses an icon that is set while the tray starts.
+	setTrayCount(t.systemTray, t.icons, state.Language, state.NeedsYou)
 	update := "tray.update"
 	switch {
 	case !state.InstallsUpdates:
