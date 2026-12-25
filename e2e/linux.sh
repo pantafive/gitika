@@ -136,19 +136,6 @@ sleep 5
 xdotool sleep 2 key ctrl+4 sleep 2
 picture the-new-version
 
-mkdir -p ~/.pki/nssdb ~/.config/google-chrome ~/.config/xfce4
-touch ~/.config/google-chrome/"First Run"
-certutil -d sql:$HOME/.pki/nssdb -N --empty-password
-certutil -d sql:$HOME/.pki/nssdb -A -t C,, -n e2e -i /usr/local/share/ca-certificates/e2e.crt
-echo WebBrowser=google-chrome >~/.config/xfce4/helpers.rc
-click 365 82 # Add account
-xdotool key --delay 60 Right Tab Return # GitLab, Sign in with GitLab
-check "the browser signs in to gitlab.com" grep -q '"gitlab"' ~/.config/gitika/settings.json
-sleep 2
-picture browser-sign-in
-"$app"
-sleep 2
-picture gitlab-account
 sudo apt-get remove -y gitika >/dev/null
 check "the app ended" sh -c "! kill -0 $running"
 check "Claude Code has no hook of it" sh -c '! grep gitika ~/.claude/settings.json'

@@ -80,7 +80,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${{ matrix.packages }} \
-            ./9.0.0/*.deb xvfb xdotool imagemagick dbus-x11 adwaita-icon-theme fonts-dejavu libsecret-tools libnss3-tools
+            ./9.0.0/*.deb xvfb xdotool imagemagick dbus-x11 adwaita-icon-theme fonts-dejavu libsecret-tools
           npm install -g @anthropic-ai/claude-code @openai/codex
       - name: Run
         env:
