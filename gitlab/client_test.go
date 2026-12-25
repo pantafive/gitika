@@ -30,19 +30,25 @@ const (
 
 func newForge(t *testing.T, routes map[string]http.HandlerFunc) *gitlab.Client {
 	t.Helper()
+	return newForgeUnder(t, "", routes)
+}
+
+// newForgeUnder is a GitLab installed under a path of its host.
+func newForgeUnder(t *testing.T, install string, routes map[string]http.HandlerFunc) *gitlab.Client {
+	t.Helper()
 	mux := http.NewServeMux()
 	for pattern, handler := range routes {
 		mux.HandleFunc(pattern, handler)
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.StripPrefix(install, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("PRIVATE-TOKEN") != testToken {
 			http.Error(w, `{"message":"401 Unauthorized"}`, http.StatusUnauthorized)
 			return
 		}
 		mux.ServeHTTP(w, r)
-	}))
+	})))
 	t.Cleanup(server.Close)
-	account := forge.Account{ID: testAccount, Forge: forge.GitLab, BaseURL: server.URL + "/api/v4", Login: "jane-doe"}
+	account := forge.Account{ID: testAccount, Forge: forge.GitLab, BaseURL: server.URL + install + "/api/v4", Login: "jane-doe"}
 	return gitlab.New(account, signin.Credential{AccessToken: testToken}, server.Client())
 }
 

@@ -156,3 +156,27 @@ func TestWorkAsksGitLabToLookForConflictsOfTheViewersOwnMergeRequests(t *testing
 	assert.Equal(t, map[int]inbox.Relation{1: inbox.Present, 2: inbox.Unknown}, read())
 	assert.Equal(t, []string{"octo-group/rocket!1", "octo-group/rocket!1"}, asked)
 }
+
+func TestWorkOfAGitLabInstalledUnderAPathNamesTheProjectAlone(t *testing.T) {
+	const page = "https://example.com/gitlab/octo-group/rocket/-/merge_requests/42"
+	var asked map[string]string
+	client := newForgeUnder(t, "/gitlab", map[string]http.HandlerFunc{
+		"GET /api/v4/merge_requests": func(w http.ResponseWriter, _ *http.Request) {
+			writeBody(t, w, `[{"iid":42,"web_url":"`+page+`"}]`)
+		},
+		"GET /api/v4/issues": func(w http.ResponseWriter, _ *http.Request) { writeBody(t, w, `[]`) },
+		"POST /api/graphql": func(w http.ResponseWriter, r *http.Request) {
+			var request struct{ Variables map[string]string }
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+			asked = request.Variables
+			writeBody(t, w, `{"data":{"p0":{"target":{"iid":"42","title":"Tune valve","state":"opened","webUrl":"`+page+`"}}}}`)
+		},
+	})
+
+	work, err := client.Work(t.Context())
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"p0": "octo-group/rocket", "n0": "42"}, asked)
+	require.Len(t, work, 1)
+	assert.Equal(t, inbox.SubjectRef{Repository: "octo-group/rocket", Subject: inbox.SubjectPullRequest, Number: 42}, work[0].SubjectRef)
+}

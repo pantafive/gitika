@@ -2,6 +2,7 @@ package gitlab_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"maps"
 	"net/http"
@@ -241,7 +242,16 @@ func TestConversationsFailWholeWhenGitLabRefusesAQuery(t *testing.T) {
 func TestResolveThreadResolvesTheDiscussion(t *testing.T) {
 	fake := &conversationForge{answers: []conversationAnswer{{"gid://gitlab/Discussion/a", recorded("resolved", nil)}}}
 
-	assert.NoError(t, fake.client(t).ResolveThread(context.Background(), "gid://gitlab/Discussion/a"))
+	require.NoError(t, fake.client(t).ResolveThread(context.Background(), "gid://gitlab/Discussion/a"))
+
+	require.Len(t, fake.asked, 1)
+	var asked struct {
+		Query     string
+		Variables map[string]string
+	}
+	require.NoError(t, json.Unmarshal([]byte(fake.asked[0]), &asked))
+	assert.Contains(t, asked.Query, "discussionToggleResolve(input: {id: $id, resolve: true})", "false would open the thread again")
+	assert.Equal(t, map[string]string{"id": "gid://gitlab/Discussion/a"}, asked.Variables)
 }
 
 func TestResolveThreadRepeatsWhyGitLabRefused(t *testing.T) {

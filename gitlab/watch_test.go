@@ -45,8 +45,13 @@ type watchForge struct {
 
 func newWatchForge(t *testing.T) (*watchForge, *gitlab.Watcher) {
 	t.Helper()
+	return newWatchForgeUnder(t, "")
+}
+
+func newWatchForgeUnder(t *testing.T, install string) (*watchForge, *gitlab.Watcher) {
+	t.Helper()
 	fake := &watchForge{head: headJSON("mergeRequestHead", 0, nil), issueHead: headJSON("issueHead", 0, nil)}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.StripPrefix(install, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+testToken {
 			http.Error(w, `{"message":"401 Unauthorized"}`, http.StatusUnauthorized)
 			return
@@ -66,10 +71,10 @@ func newWatchForge(t *testing.T) (*watchForge, *gitlab.Watcher) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
+	})))
 	t.Cleanup(server.Close)
-	fake.origin = server.URL
-	account := forge.Account{ID: watchAccount, Forge: forge.GitLab, BaseURL: server.URL + "/api/v4", Login: "jane-doe"}
+	fake.origin = server.URL + install
+	account := forge.Account{ID: watchAccount, Forge: forge.GitLab, BaseURL: fake.origin + "/api/v4", Login: "jane-doe"}
 	return fake, gitlab.NewWatcher(account, testToken, server.Client())
 }
 
@@ -519,4 +524,17 @@ func TestLookupTypedTellsAMergeRequestFromTheIssueOfItsNumber(t *testing.T) {
 
 	_, err = watcher.LookupTyped(t.Context(), valveMR.Repository, 6, watch.TopicIssue)
 	assert.ErrorContains(t, err, "octo-org/launch/rocket#6: not found")
+}
+
+func TestLookupNamesTheClosingIssuesOfAGitLabInstalledUnderAPath(t *testing.T) {
+	fake, watcher := newWatchForgeUnder(t, "/gitlab")
+	link := fake.origin + rocketURL + "/-/work_items/9"
+	fake.closes = []string{recorded("closedIssue", changes{"iid": 9, "web_url": link})}
+
+	found, err := watcher.LookupTyped(t.Context(), valveMR.Repository, 5, watch.TopicPullRequest)
+
+	require.NoError(t, err)
+	require.Len(t, found.ClosingIssues, 1)
+	assert.Equal(t, valveMR.Repository, found.ClosingIssues[0].Repository)
+	assert.Equal(t, link, found.ClosingIssues[0].URL)
 }
