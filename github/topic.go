@@ -1,6 +1,8 @@
 package github
 
 import (
+	"cmp"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,12 +20,21 @@ const (
 	suiteCompleted   = "COMPLETED"
 	stateMerged      = "MERGED"
 	reviewPending    = "PENDING"
+	checkCancelled   = "CANCELLED"
 )
 
 var failedCheckRun = map[string]string{
 	"FAILURE":         "failed",
 	"TIMED_OUT":       "timed out",
 	"ACTION_REQUIRED": "needs action",
+	"STARTUP_FAILURE": "failed to start",
+	checkCancelled:    "cancelled",
+}
+
+// A cancelled run leaves up to hundreds of cancelled checks, and one that fails to start leaves none, so both are told
+// of the run as a whole.
+var abortedRun = map[string]string{
+	checkCancelled:    "cancelled",
 	"STARTUP_FAILURE": "failed to start",
 }
 
@@ -33,8 +44,11 @@ var failedStatusContext = map[string]string{
 }
 
 // GitHub counts the checks of the workflow runs these events start in the rollup of a commit; it leaves out manual and
-// scheduled runs and those another workflow starts.
+// scheduled runs and those another workflow starts. It counts some of those GitHub starts itself, such as a code scan.
 var rollupRunEvents = []string{"push", "pull_request", "pull_request_target", "pull_request_review", "deployment_status"}
+
+// maxRunSpan is how long after its creation a run can end: it may be started again for 30 days and then last for 35.
+const maxRunSpan = 65 * 24 * time.Hour
 
 var reviewSummaries = map[string]string{
 	"APPROVED":          "approved",
@@ -67,6 +81,11 @@ type changePayload struct {
 	Commits struct {
 		Nodes []struct {
 			Commit struct {
+				CheckSuites struct {
+					Nodes []struct {
+						Conclusion string `json:"conclusion"`
+					} `json:"nodes"`
+				} `json:"checkSuites"`
 				StatusCheckRollup struct {
 					State    string `json:"state"`
 					Contexts struct {
@@ -92,6 +111,7 @@ type fingerprint struct {
 	reviews       int
 	rollup        string
 	failingChecks int
+	abortedRuns   int
 }
 
 func (p changePayload) fingerprint() fingerprint {
@@ -110,6 +130,11 @@ func (p changePayload) fingerprint() fingerprint {
 		result.rollup = rollup.State
 		result.failingChecks = failingCount(rollup.Contexts.CheckRuns, failedCheckRun) +
 			failingCount(rollup.Contexts.StatusContexts, failedStatusContext)
+		for _, suite := range node.Commit.CheckSuites.Nodes {
+			if _, ok := abortedRun[suite.Conclusion]; ok {
+				result.abortedRuns++
+			}
+		}
 	}
 	return result
 }
@@ -202,11 +227,8 @@ func (c reviewCommentPayload) at() time.Time {
 
 type checkContext struct {
 	CheckSuite struct {
-		WorkflowRun struct {
-			Workflow struct {
-				Name string `json:"name"`
-			} `json:"workflow"`
-		} `json:"workflowRun"`
+		DatabaseID  int64    `json:"databaseId"`
+		WorkflowRun suiteRun `json:"workflowRun"`
 	} `json:"checkSuite"`
 	Typename    string    `json:"__typename"`
 	DatabaseID  int64     `json:"databaseId"`
@@ -240,9 +262,12 @@ func (c checkContext) failure() (watch.Event, bool) {
 		}, ok
 	}
 	verb, ok := failedCheckRun[c.Conclusion]
+	if c.Conclusion == checkCancelled && c.CheckSuite.WorkflowRun.DatabaseID != 0 {
+		return watch.Event{}, false // its run tells
+	}
 	return watch.Event{
 		ID:      "check:" + strconv.FormatInt(c.DatabaseID, 10) + ":" + c.Conclusion,
-		Title:   c.workflowTitle(),
+		Title:   c.CheckSuite.WorkflowRun.title(),
 		Kind:    watch.KindCheckFailed,
 		At:      c.CompletedAt,
 		URL:     c.DetailsURL,
@@ -250,19 +275,41 @@ func (c checkContext) failure() (watch.Event, bool) {
 	}, ok
 }
 
-func (c checkContext) workflowTitle() string {
-	if c.CheckSuite.WorkflowRun.Workflow.Name == "" {
+type suiteRun struct {
+	DatabaseID int64  `json:"databaseId"`
+	Event      string `json:"event"`
+	URL        string `json:"url"`
+	Workflow   struct {
+		Name string `json:"name"`
+	} `json:"workflow"`
+}
+
+func (r suiteRun) title() string {
+	if r.Workflow.Name == "" {
 		return ""
 	}
-	return c.CheckSuite.WorkflowRun.Workflow.Name + " workflow run"
+	return r.Workflow.Name + " workflow run"
 }
 
 type checkSuite struct {
+	DatabaseID  int64     `json:"databaseId"`
 	Status      string    `json:"status"`
+	Conclusion  string    `json:"conclusion"`
+	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
-	WorkflowRun struct {
-		Event string `json:"event"`
-	} `json:"workflowRun"`
+	WorkflowRun suiteRun  `json:"workflowRun"`
+}
+
+func (s checkSuite) abortedEvent() watch.Event {
+	run := s.WorkflowRun
+	return watch.Event{
+		ID:      "run:" + strconv.FormatInt(run.DatabaseID, 10) + ":" + s.UpdatedAt.Format(time.RFC3339) + ":" + s.Conclusion,
+		Title:   run.title(),
+		Kind:    watch.KindCheckFailed,
+		At:      s.UpdatedAt,
+		URL:     run.URL,
+		Summary: cmp.Or(run.title(), "a workflow run") + " " + abortedRun[s.Conclusion],
+	}
 }
 
 func (s checkSuite) countsInRollup() bool {
@@ -284,6 +331,19 @@ type headCommit struct {
 			Nodes []checkContext `json:"nodes"`
 		} `json:"contexts"`
 	} `json:"statusCheckRollup"`
+}
+
+// abortedRuns are the runs that were cancelled or failed to start, of those GitHub counts in the rollup. GitHub moves a
+// suite once more some three months after its end, and its run is no news then.
+func (h headCommit) abortedRuns() []checkSuite {
+	return slices.DeleteFunc(slices.Clone(h.CheckSuites.Nodes), func(s checkSuite) bool {
+		hasCheck := slices.ContainsFunc(h.StatusCheckRollup.Contexts.Nodes, func(c checkContext) bool {
+			return c.CheckSuite.DatabaseID == s.DatabaseID
+		})
+		isRun := s.WorkflowRun.DatabaseID != 0
+		isMovedLater := s.UpdatedAt.Sub(s.CreatedAt) > maxRunSpan
+		return abortedRun[s.Conclusion] == "" || !isRun || isMovedLater || !s.countsInRollup() && !hasCheck
+	})
 }
 
 // hasPassed reports whether every check is green and none is to come: the rollup is a success between two jobs of a
@@ -329,6 +389,11 @@ type detailPayload struct {
 			Commit headCommit `json:"commit"`
 		} `json:"nodes"`
 	} `json:"commits"`
+	HeadRef *struct {
+		Target struct {
+			Oid string `json:"oid"`
+		} `json:"target"`
+	} `json:"headRef"`
 }
 
 func (d detailPayload) head() headCommit {
@@ -363,6 +428,15 @@ func (d detailPayload) failingChecks() map[string]watch.Event {
 		if event, ok := c.failure(); ok {
 			failing[event.ID] = event
 		}
+	}
+	for _, s := range d.head().abortedRuns() {
+		event := s.abortedEvent()
+		failing[event.ID] = event
+	}
+	// A push often cancels what still runs for the commit before it. GitHub moves the head of the pull request a little
+	// after the branch, and never once the pull request is closed.
+	if d.HeadRef != nil && d.HeadRef.Target.Oid != d.HeadRefOid {
+		maps.DeleteFunc(failing, func(id string, _ watch.Event) bool { return strings.HasSuffix(id, ":"+checkCancelled) })
 	}
 	return failing
 }

@@ -43,7 +43,7 @@ var changeSelections = map[watch.TopicType]selection{
 	// reviews moves with each.
 	watch.TopicPullRequest: {field: "pullRequest", fields: `updatedAt headRefOid state isDraft mergeable
 comments { totalCount } reviews(states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { totalCount }
-commits(last: 1) { nodes { commit { statusCheckRollup { state contexts {
+commits(last: 1) { nodes { commit { checkSuites(last: 100) { nodes { conclusion } } statusCheckRollup { state contexts {
   checkRunCountsByState { state count } statusContextCountsByState { state count }
 } } } } }`},
 	// Label changes and cross-references may leave updatedAt alone; the timeline count moves with each of them.
@@ -54,7 +54,7 @@ timelineItems(itemTypes: ` + issueTimelineTypes + `) { totalCount }`},
 // Review comments are read through their reviews, so a reply to a thread of any age is found: each reply is a
 // review of its own.
 var detailSelections = map[watch.TopicType]selection{
-	watch.TopicPullRequest: {field: "pullRequest", fields: `title url state updatedAt author { __typename login } headRefOid mergeable
+	watch.TopicPullRequest: {field: "pullRequest", fields: `title url state updatedAt author { __typename login } headRefOid headRef { target { oid } } mergeable
 timelineItems(since: $since, last: 50, itemTypes: [ISSUE_COMMENT, REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) { nodes {
   __typename
   ... on IssueComment { id url body createdAt author { __typename login } }
@@ -70,10 +70,10 @@ reviews(last: 50) { nodes { id url body state submittedAt author { __typename lo
   id url body state path line originalLine publishedAt createdAt author { __typename login }
 } } } }
 commits(last: 1) { totalCount nodes { commit { oid messageHeadline author { user { __typename login } }
-  checkSuites(last: 100) { nodes { status updatedAt workflowRun { event } } }
+  checkSuites(last: 100) { nodes { databaseId status conclusion createdAt updatedAt workflowRun { databaseId event url workflow { name } } } }
   statusCheckRollup { state contexts(first: 100) { nodes {
     __typename
-    ... on CheckRun { databaseId name conclusion detailsUrl completedAt checkSuite { workflowRun { workflow { name } } } }
+    ... on CheckRun { databaseId name conclusion detailsUrl completedAt checkSuite { databaseId workflowRun { databaseId workflow { name } } } }
     ... on StatusContext { id context state targetUrl createdAt }
   } } }
 } } }`},

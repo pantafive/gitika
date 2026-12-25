@@ -1,6 +1,7 @@
 package github_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -67,6 +68,7 @@ type forgePullRequest struct {
 	rollup     string
 	checks     []map[string]any
 	suites     []map[string]any
+	branchTip  string // where the branch is when the pull request has not followed it, the head otherwise
 	timeline   []map[string]any
 	reviews    []map[string]any
 	closing    []map[string]any
@@ -139,6 +141,10 @@ func (p *forgePullRequest) changePayload(query string) map[string]any {
 		}
 	}
 	runs, statuses := p.countsByState()
+	suites := []map[string]any{}
+	if strings.Contains(query, "checkSuites") {
+		suites = p.suites
+	}
 	return map[string]any{
 		"updatedAt":  p.updatedAt.Format(time.RFC3339),
 		"headRefOid": p.head,
@@ -148,6 +154,7 @@ func (p *forgePullRequest) changePayload(query string) map[string]any {
 		"comments":   map[string]any{"totalCount": comments},
 		"reviews":    map[string]any{"totalCount": reviews},
 		"commits": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{
+			"checkSuites": map[string]any{"nodes": suites},
 			"statusCheckRollup": map[string]any{
 				"state":    p.rollup,
 				"contexts": map[string]any{"checkRunCountsByState": runs, "statusContextCountsByState": statuses},
@@ -162,6 +169,7 @@ func (p *forgePullRequest) detailPayload(since string) map[string]any {
 		"state":         p.state,
 		"updatedAt":     p.updatedAt.Format(time.RFC3339),
 		"headRefOid":    p.head,
+		"headRef":       map[string]any{"target": map[string]any{"oid": cmp.Or(p.branchTip, p.head)}},
 		"mergeable":     p.mergeable,
 		"timelineItems": map[string]any{"nodes": datedAfter(since, p.timeline)},
 		"reviews":       map[string]any{"nodes": p.reviews},

@@ -101,7 +101,7 @@ func TestPullRequestOpenedWhileTheSessionWasAwayIsReadFromTheLastScanOn(t *testi
 	}
 }
 
-func TestFirstScanAfterAReturnLooksForPullRequestsOpenedAndClosedMeanwhile(t *testing.T) {
+func TestEveryScanLooksForPullRequestsOpenedAndClosedSinceTheOneBefore(t *testing.T) {
 	for name, restart := range bothRestarts {
 		t.Run(name, func(t *testing.T) {
 			session := restart(t, connectAuthorSession(t, &clock{now: noon}, openPull))
@@ -114,9 +114,73 @@ func TestFirstScanAfterAReturnLooksForPullRequestsOpenedAndClosedMeanwhile(t *te
 
 			assert.Equal(t, noon, first[0].MissedSince)
 			require.Len(t, next, 1)
-			assert.Zero(t, next[0].MissedSince, "scans in a row leave no gap to look into")
+			assert.Equal(t, noon.Add(time.Hour), next[0].MissedSince)
 		})
 	}
+}
+
+// mergedAtOnce is a repository where the author's only pull request was merged as soon as it was opened.
+type mergedAtOnce struct {
+	authorSession
+	openedAt time.Time
+}
+
+// scan reads a minute further back than it was asked to, as the app does.
+func (r mergedAtOnce) scan(t *testing.T) []watch.Event {
+	t.Helper()
+	scans := r.hub.BeginAuthorScans(r.sub, r.id)
+	require.Len(t, scans, 1)
+	var read watch.AuthorRead
+	since := scans[0].MissedSince
+	if !since.IsZero() && r.openedAt.After(since.Add(-time.Minute)) && !r.openedAt.After(r.at.now) {
+		read.PullRequests = []watch.AuthorPullRequest{{ID: "PR_12", Number: 12, State: "merged", StateEventID: "ME_1"}}
+	}
+	events := r.hub.FinishAuthorScan(scans[0], read, nil)
+	r.at.now = r.at.now.Add(agentdelivery.AuthorScanInterval)
+	return events
+}
+
+func watchMergedAtOnce(t *testing.T, openedAt time.Time) mergedAtOnce {
+	t.Helper()
+	at := &clock{now: noon}
+	hub := agentdelivery.NewHub(at.read)
+	sub := hub.Connect("claude-code", "session-1", func(watch.Event) {})
+	subscription, err := sub.WatchAuthor(rocketAuthor(t))
+	require.NoError(t, err)
+	return mergedAtOnce{authorSession: authorSession{at: at, hub: hub, sub: sub, id: subscription.ID}, openedAt: openedAt}
+}
+
+func TestPullRequestOpenedAndMergedBetweenTwoScansIsReportedOnceAndRead(t *testing.T) {
+	repository := watchMergedAtOnce(t, noon.Add(time.Second))
+	require.Empty(t, repository.scan(t))
+
+	events := repository.scan(t)
+	gaps := repository.hub.BeginCatchUps()
+	next := repository.scan(t)
+
+	require.Len(t, events, 1)
+	assert.Equal(t, "ME_1", events[0].ID)
+	assert.Equal(t, watch.KindMerged, events[0].Kind)
+	require.Len(t, gaps, 1)
+	assert.Equal(t, noon, gaps[0].Since)
+	assert.Empty(t, next)
+}
+
+func TestPullRequestMergedRightBeforeTheSubscriptionIsNoNews(t *testing.T) {
+	repository := watchMergedAtOnce(t, noon.Add(-time.Second))
+
+	assert.Empty(t, repository.scan(t))
+	assert.Empty(t, repository.scan(t))
+}
+
+func TestPullRequestMergedDuringAPauseIsNoNews(t *testing.T) {
+	repository := watchMergedAtOnce(t, noon.Add(time.Second))
+	require.Empty(t, repository.scan(t))
+	require.NoError(t, repository.sub.SetPaused(true))
+	require.NoError(t, repository.sub.SetPaused(false))
+
+	assert.Empty(t, repository.scan(t))
+	assert.Empty(t, repository.scan(t))
 }
 
 func TestPullRequestFoundByAScanTheSessionLeftDuringIsReportedOnceByTheNext(t *testing.T) {
@@ -165,7 +229,7 @@ func TestAuthorsPullRequestsAreNotReadForTheTimeOfAPause(t *testing.T) {
 
 	events := session.hub.FinishAuthorScan(scans[0], watch.AuthorRead{PullRequests: []watch.AuthorPullRequest{merged}}, nil)
 
-	assert.Zero(t, scans[0].MissedSince)
+	assert.Equal(t, session.at.now, scans[0].MissedSince)
 	assert.Empty(t, events)
 }
 

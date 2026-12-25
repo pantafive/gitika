@@ -186,6 +186,7 @@ func (l authorListing) pullIDs() []string {
 // that listing was first seen.
 type cachedAuthor struct {
 	listing  authorListing
+	closed   authorListing // the first pages of the closed ones
 	listedAt time.Time
 	pulls    []watch.AuthorPullRequest
 	readAt   time.Time
@@ -215,8 +216,8 @@ func (c *authorCache) put(scope watch.AuthorScope, read cachedAuthor) {
 	c.byScope[scope] = read
 }
 
-// ReadAuthor asks for the author's listing, which unlike search is not capped. GitHub does not count an answer of not
-// modified against the rate limit, so a scan costs nothing until the listing changes.
+// ReadAuthor asks for the author's listings, which unlike search are not capped. GitHub does not count an answer of not
+// modified against the rate limit, so a scan costs nothing until a listing changes.
 func (w *Watcher) ReadAuthor(
 	ctx context.Context, scope watch.AuthorScope, previous []watch.AuthorPullRequest, openedSince time.Time,
 ) (watch.AuthorRead, error) {
@@ -263,7 +264,7 @@ func (r *authorReadRun) openPulls(ctx context.Context, scope watch.AuthorScope) 
 	}
 	// Both times are from before the read: a slow one may miss a review submitted while it goes on.
 	now := time.Now()
-	read := cachedAuthor{listing: listing, listedAt: now, readAt: now}
+	read := cachedAuthor{listing: listing, closed: cached.closed, listedAt: now, readAt: now}
 	// A page that is not modified is the cached page itself.
 	if maps.Equal(listing, cached.listing) {
 		if cached.isSettled() {
@@ -306,13 +307,16 @@ func (r *authorReadRun) listingURL(scope watch.AuthorScope, creator, state strin
 // addClosed adds the pull requests opened from since on that are closed by now, the newest ones a scan has room for.
 func (r *authorReadRun) addClosed(ctx context.Context, scope watch.AuthorScope, since time.Time) error {
 	var ids []string
+	cached, closed := r.reader.authors.get(scope), authorListing{}
 	for _, creator := range authorCreators(scope.Author) {
 		// GitHub lists the newest first.
 		for number, mayFollow := 1, true; mayFollow && len(ids) < watch.AuthorTerminalLimit; number++ {
-			page, err := r.listingPage(ctx, r.listingURL(scope, creator, "closed", number), nil)
+			target := r.listingURL(scope, creator, "closed", number)
+			page, err := r.listingPage(ctx, target, cached.closed[target])
 			if err != nil {
 				return fmt.Errorf("listing the author's closed pull requests: %w", err)
 			}
+			closed[target] = page
 			mayFollow = page.isFull()
 			for _, issue := range page.issues {
 				if issue.CreatedAt.Before(since) {
@@ -325,6 +329,8 @@ func (r *authorReadRun) addClosed(ctx context.Context, scope watch.AuthorScope, 
 			}
 		}
 	}
+	cached.closed = closed
+	r.reader.authors.put(scope, cached)
 	pulls, err := r.pulls(ctx, ids[:min(len(ids), watch.AuthorTerminalLimit)])
 	r.result.PullRequests = append(r.result.PullRequests, pulls...)
 	return err
