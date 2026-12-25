@@ -54,12 +54,16 @@ func crashAfter(t *testing.T, ran time.Duration, held watch.Event, missed ...wat
 	require.False(t, busy.tool(t, "watch", map[string]any{"urls": []string{rocketURL}}).IsError)
 	first.publishHookEvent(t, watcher, held, 1200)
 	last := start.Add(ran)
-	now.Store(&last)
-	require.NoError(t, first.service.UpdatePreferences(settings.PreferencesPatch{}))
-	require.Eventually(t, func() bool {
-		remembered, err := store.Load()
-		return err == nil && len(remembered) == 1 && remembered[0].DetachedAt.Equal(last)
-	}, awaitLimit, time.Millisecond, "the file tells when the app last ran")
+	// The clock moves twice: a poll under way while it jumps leaves the topic unread since before the jump, and only the
+	// save one interval later follows a poll that saw the new time.
+	for _, at := range []time.Time{last.Add(-time.Minute), last} {
+		now.Store(&at)
+		require.NoError(t, first.service.UpdatePreferences(settings.PreferencesPatch{}))
+		require.Eventually(t, func() bool {
+			remembered, err := store.Load()
+			return err == nil && len(remembered) == 1 && remembered[0].DetachedAt.Equal(at)
+		}, awaitLimit, time.Millisecond, "the file tells when the app last ran")
+	}
 	store.crashed.Store(true)
 	first.stop()
 	busy.stop()
