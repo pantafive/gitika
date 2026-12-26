@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/pantafive/gitika/agentwire"
@@ -585,18 +586,23 @@ func TestToolCallWhileAppIsDownSaysSoAndRetriesNextTime(t *testing.T) {
 }
 
 func TestLosingAppWithoutWatchesStaysQuiet(t *testing.T) {
-	s := startSession(t, true)
-	s.callTool(1, "list_watched", map[string]any{})
-	app := s.connection()
-	app.answer(t, agentwire.Response{})
-	app.answer(t, agentwire.Response{})
-	s.toolResult(1)
+	synctest.Test(t, func(t *testing.T) {
+		s := startSession(t, true)
+		s.callTool(1, "list_watched", map[string]any{})
+		app := s.connection()
+		app.answer(t, agentwire.Response{})
+		app.answer(t, agentwire.Response{})
+		s.toolResult(1)
+		// The greeting sent at startup dials once more when the connection is lost before it has read the answer.
+		synctest.Wait()
 
-	require.NoError(t, app.conn.Close())
+		require.NoError(t, app.conn.Close())
+		time.Sleep(time.Minute)
 
-	assert.Never(t, func() bool { return s.app.dialCount() > 1 }, 100*time.Millisecond, 5*time.Millisecond)
-	s.request(2, "ping", nil)
-	assert.JSONEq(t, "2", string(s.receive().ID))
+		assert.Equal(t, 1, s.app.dialCount())
+		s.request(2, "ping", nil)
+		assert.JSONEq(t, "2", string(s.receive().ID))
+	})
 }
 
 func TestRunReturnsWhenStdinCloses(t *testing.T) {

@@ -101,12 +101,11 @@ func (s *Service) fetch(job fetchJob) {
 	s.mu.Unlock()
 	notifications, err := provider.Notifications(job.ctx, checkpoint)
 	if errors.Is(err, forge.ErrUnauthorized) && s.canRenew(job.target.account, credential) {
-		credential, err = s.renew(job.ctx, job.target.account, credential)
+		provider, _, err = s.renew(job.ctx, job.target, credential)
 		if err != nil {
 			s.update(func() { job.target.fail(err) })
 			return
 		}
-		provider = s.connect(job.target, credential)
 		notifications, err = provider.Notifications(job.ctx, checkpoint)
 	}
 	var news pollNews
@@ -269,11 +268,7 @@ func (s *Service) authorize(job fetchJob) (Provider, signin.Credential, error) {
 		credential = stored
 	}
 	if needsRefresh(credential, s.deps.Now()) {
-		renewed, err := s.renew(job.ctx, job.target.account, credential)
-		if err != nil {
-			return nil, signin.Credential{}, err
-		}
-		credential, provider = renewed, nil
+		return s.renew(job.ctx, job.target, credential)
 	}
 	if provider == nil {
 		provider = s.connect(job.target, credential)
@@ -290,13 +285,15 @@ func (s *Service) canRenew(account forge.Account, credential signin.Credential) 
 	return hasRefresher && credential.RefreshToken != ""
 }
 
-func (s *Service) renew(ctx context.Context, account forge.Account, credential signin.Credential) (signin.Credential, error) {
+// renew connects the account with the credential the forge gives for the one that expired.
+func (s *Service) renew(ctx context.Context, target *connectedAccount, credential signin.Credential) (Provider, signin.Credential, error) {
+	account := target.account
 	refresher, ok := s.deps.Refreshers[account.Forge]
 	if !ok {
-		return signin.Credential{}, errSignInExpired
+		return nil, signin.Credential{}, errSignInExpired
 	}
 	if err := ctx.Err(); err != nil {
-		return signin.Credential{}, err
+		return nil, signin.Credential{}, err
 	}
 	// The forge drops the old tokens before it answers, so giving up on the answer, as quitting does with the poll,
 	// would lose the sign-in.
@@ -310,19 +307,27 @@ func (s *Service) renew(ctx context.Context, account forge.Account, credential s
 		if errors.Is(err, forge.ErrUnauthorized) {
 			err = errSignInExpired.withCause(err)
 		}
-		return signin.Credential{}, err
+		return nil, signin.Credential{}, err
 	}
 	// The forge answers a refresh with tokens alone; the source decides how they are sent.
 	renewed.Source = credential.Source
 	s.writes.Lock()
 	defer s.writes.Unlock()
-	// A refresh that lands after the account was removed must not put its token back.
-	if s.holds(account.ID) {
-		if err := s.deps.Tokens.SetCredential(account.ID, renewed); err != nil {
-			s.deps.Logger.Error("refreshed credential not stored", "account", account.ID, "error", err)
-		}
+	// A refresh that lands after the account was removed must neither put its token back nor replace the credential the
+	// account was added again with.
+	if !s.isListed(target) {
+		return nil, signin.Credential{}, context.Canceled
 	}
-	return renewed, nil
+	if err := s.deps.Tokens.SetCredential(account.ID, renewed); err != nil {
+		s.deps.Logger.Error("refreshed credential not stored", "account", account.ID, "error", err)
+	}
+	return s.connect(target, renewed), renewed, nil
+}
+
+func (s *Service) isListed(target *connectedAccount) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Contains(s.accounts, target)
 }
 
 func (s *Service) connect(target *connectedAccount, credential signin.Credential) Provider {

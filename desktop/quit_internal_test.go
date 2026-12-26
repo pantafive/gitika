@@ -28,6 +28,10 @@ func (f slowForge) Refresh(ctx context.Context, _ string) (signin.Credential, er
 	}
 }
 
+type unheardEvents struct{}
+
+func (unheardEvents) Emit(string, ...any) bool { return false }
+
 type keptCredentials map[forge.AccountID]signin.Credential
 
 func (k keptCredentials) Credential(id forge.AccountID) (signin.Credential, error) { return k[id], nil }
@@ -54,12 +58,15 @@ func TestQuittingWaitsForARunningRenewalOfTheSignIn(t *testing.T) {
 				tokens := keptCredentials{account.ID: stale}
 				service := NewService(Dependencies{
 					Now: time.Now, FetchTimeout: 45 * time.Second, Logger: slog.New(slog.DiscardHandler), Tokens: tokens,
+					Connect:    func(forge.Account, signin.Credential) Provider { return nil },
+					Events:     unheardEvents{},
 					Refreshers: map[forge.Kind]signin.Refresher{forge.GitLab: slowForge(tt.renewal)},
 					Syncs:      settings.NewSyncFile(filepath.Join(t.TempDir(), "syncs.json")),
 				})
-				service.accounts = []*connectedAccount{newConnectedAccount(account)}
+				target := newConnectedAccount(account)
+				service.accounts = []*connectedAccount{target}
 				ctx, quit := context.WithCancel(t.Context())
-				service.polls.Go(func() { _, _ = service.renew(ctx, account, stale) })
+				service.polls.Go(func() { _, _, _ = service.renew(ctx, target, stale) })
 				synctest.Wait()
 
 				quit()
