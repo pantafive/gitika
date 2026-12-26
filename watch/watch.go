@@ -163,6 +163,13 @@ func (r Reference) String() string {
 	return fmt.Sprintf("%s#%d", r.Repository, r.Number)
 }
 
+// The states of a topic, in Details.
+const (
+	StateOpen   = "open"
+	StateClosed = "closed"
+	StateMerged = "merged"
+)
+
 type Details struct {
 	Title string `json:"title"`
 	URL   string `json:"url"`
@@ -172,6 +179,8 @@ type Details struct {
 	// ClosingIssues are the issues a pull request closes when merged.
 	ClosingIssues []Reference `json:"closingIssues,omitempty"`
 }
+
+func (d Details) IsClosed() bool { return d.State == StateClosed || d.State == StateMerged }
 
 type WatchedTopic struct {
 	Topic

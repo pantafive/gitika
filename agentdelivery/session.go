@@ -82,6 +82,10 @@ func (s *Connection) RestoreSession(snapshot watch.SessionSnapshot) error {
 		h.mu.Unlock()
 		return nil
 	}
+	// The adapter knows a thread as it was when the session began to watch it.
+	for _, watched := range s.policy.Watched() {
+		restored.SetState(watched.Topic, watched.State)
+	}
 	s.policy = restored
 	s.restoreOrigin, s.restoreRevision = snapshot.Incarnation, snapshot.Revision
 	// Current-app reconnects join live state; only prior-app snapshots refine recovery.

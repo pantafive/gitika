@@ -97,6 +97,7 @@ func TestWakeDoesNotTakeAChatForClosedWhenOrcaCannotListItsBots(t *testing.T) {
 			err := orca.NewCLI(command.run).Wake(t.Context(), chat, "Gitika has new events")
 
 			require.ErrorContains(t, err, "Orca is not running")
+			require.ErrorIs(t, err, agentdelivery.ErrHostUnavailable)
 			require.NotErrorIs(t, err, agentdelivery.ErrChatClosed)
 		})
 	}
@@ -110,6 +111,7 @@ func TestWakeReportsWhyOrcaDidNotTakeTheMessage(t *testing.T) {
 
 	require.ErrorContains(t, err, "Orca is not running")
 	require.NotErrorIs(t, err, agentdelivery.ErrChatClosed)
+	require.NotErrorIs(t, err, agentdelivery.ErrHostUnavailable, "the message may have been taken")
 }
 
 func TestWakeReportsACommandThatDidNotRun(t *testing.T) {

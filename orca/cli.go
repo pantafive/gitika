@@ -38,6 +38,17 @@ func NewCLI(run CommandRunner) *CLI {
 func (c *CLI) Wake(ctx context.Context, chat, message string) error {
 	ctx, cancel := context.WithTimeout(ctx, wakeTimeout)
 	defer cancel()
+	if err := c.findOpenChat(ctx, chat); errors.Is(err, agentdelivery.ErrChatClosed) {
+		return err
+	} else if err != nil {
+		return fmt.Errorf("%w: %w", agentdelivery.ErrHostUnavailable, err)
+	}
+	// Orca may take the message and answer too late or not at all, so an error here leaves open whether the chat starts.
+	var receipt json.RawMessage
+	return c.call(ctx, &receipt, "agent", "send", addressPrefix+chat, message)
+}
+
+func (c *CLI) findOpenChat(ctx context.Context, chat string) error {
 	var agent struct {
 		Kind   string            `json:"kind"`
 		Places []json.RawMessage `json:"places"`
@@ -50,12 +61,9 @@ func (c *CLI) Wake(ctx context.Context, chat, message string) error {
 		return agentdelivery.ErrChatClosed
 	}
 	if len(agent.Places) == 0 {
-		if err := c.findOpenBotChat(ctx, chat); err != nil {
-			return err
-		}
+		return c.findOpenBotChat(ctx, chat)
 	}
-	var receipt json.RawMessage
-	return c.call(ctx, &receipt, "agent", "send", addressPrefix+chat, message)
+	return nil
 }
 
 // findOpenBotChat looks for the chat among those of Orca's bots, which Orca lists while they are open. A bot's chat

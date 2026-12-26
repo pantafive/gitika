@@ -1,6 +1,7 @@
 package agentdelivery
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -44,6 +45,11 @@ type RememberedSession struct {
 	// Wakes counts how often the chat was asked to start for the waiting events, and WakeAfter is when it may next be.
 	Wakes     int       `json:"wakes,omitempty"`
 	WakeAfter time.Time `json:"wakeAfter,omitzero"`
+	// NewsFrom is from when on an event may start the chat. Earlier versions wrote none.
+	NewsFrom time.Time `json:"newsFrom,omitzero"`
+	// AwaySince is when the last connection closed; zero while one is attached, and for a standing subscription, whose
+	// stopped chat waits without end.
+	AwaySince time.Time `json:"awaySince,omitzero"`
 }
 
 type UnreadTopic struct {
@@ -94,7 +100,11 @@ func (r RememberedSession) watchesSomething() bool {
 }
 
 func (r RememberedSession) expired(now time.Time) bool {
-	return !r.DetachedAt.IsZero() && now.Sub(r.DetachedAt) > SessionRetention
+	return isForgotten(cmp.Or(r.AwaySince, r.DetachedAt), now)
+}
+
+func isForgotten(awaySince, now time.Time) bool {
+	return !awaySince.IsZero() && now.Sub(awaySince) > SessionRetention
 }
 
 // dormantSession keeps a detached session's state as its last connection left it, or as an earlier app run
@@ -186,6 +196,10 @@ func (h *Hub) forgetExpiredLocked() {
 			delete(h.dormant, key)
 		}
 	}
+	h.subs = slices.DeleteFunc(h.subs, func(s *Connection) bool {
+		s.closed = s.closed || s.isStandIn && isForgotten(s.awaySince, now)
+		return s.closed
+	})
 }
 
 // stateFrom rebuilds a remembered session. A record without a detach time gets its watches back without catching up.
@@ -222,6 +236,11 @@ func (h *Hub) stateFrom(record RememberedSession) (*subscriptionState, error) {
 		if _, err := owner.watchAddressedLocked(a.Scope, read); err != nil {
 			return nil, err
 		}
+	}
+	if !owner.hasStandingSubscription() {
+		// An earlier version started no such chat, and dozens may have old news.
+		state.newsFrom = cmp.Or(record.NewsFrom, h.now())
+		state.awaySince = cmp.Or(record.AwaySince, record.DetachedAt, h.now())
 	}
 	for _, topic := range record.Unread {
 		state.unread[topic.Topic] = topic.Since
@@ -263,6 +282,7 @@ func (s *Connection) rememberLocked() RememberedSession {
 		Client: s.client, Session: s.session,
 		Topics: snapshot.Topics, Excluded: snapshot.Excluded, Filters: snapshot.Filters,
 		Chat: s.chat, Waiting: slices.Clone(s.waiting), Wakes: s.wakes, WakeAfter: s.wakeAfter,
+		NewsFrom: s.newsFrom, AwaySince: s.awaySince,
 		Delivered: map[string]DeliveredEvent{},
 	}
 	for _, watched := range s.allWatched() {
@@ -309,6 +329,9 @@ func (s *Connection) detachLocked() {
 	if s.session == "" || slices.ContainsFunc(h.subs, func(other *Connection) bool { return other.subscriptionState == s.subscriptionState }) {
 		return
 	}
+	if !s.isStandIn && !s.hasStandingSubscription() {
+		s.awaySince = h.now()
+	}
 	if s.isWakeable() {
 		s.standInLocked()
 		return
@@ -350,7 +373,7 @@ func (s *Connection) resumeLocked() {
 		}
 		s.subscriptionState = dormant.state
 	}
-	s.connectedAt = h.now()
+	s.connectedAt, s.awaySince = h.now(), time.Time{}
 	s.sessionEdited = true
 }
 

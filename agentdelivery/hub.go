@@ -43,6 +43,10 @@ type Hub struct {
 	dormant  map[sessionKey]*dormantSession
 	onChange func()
 	wanted   func(client, session string, e watch.Event) bool
+	// started is when the chats of the latest starts were asked to, by their stand-ins.
+	started map[*Connection]time.Time
+	// unavailableAt is when the host last could not be asked.
+	unavailableAt time.Time
 }
 
 type Connection struct {
@@ -60,6 +64,8 @@ type Connection struct {
 	isStandIn bool
 	// seemsClosed holds for a stand-in whose chat the host last called closed.
 	seemsClosed bool
+	// isUnanswered holds for a stand-in whose chat the host could not be asked about the last time.
+	isUnanswered bool
 }
 
 type subscriptionState struct {
@@ -91,18 +97,23 @@ type subscriptionState struct {
 	chat      string
 	wakes     int
 	wakeAfter time.Time
+	// newsFrom is from when on an event may start the chat; what happened before waits for its return. Only a session
+	// of an earlier version has any such past.
+	newsFrom time.Time
+	// awaySince is when the session's last connection closed; zero for one with a standing subscription.
+	awaySince time.Time
 }
 
 func NewHub(now func() time.Time) *Hub {
 	// A time read from the system clock compares by its monotonic reading, which stops while the computer sleeps, and
 	// what was missed during sleep would go unread.
 	wallClock := func() time.Time { return now().Round(0) }
-	return &Hub{now: wallClock, incarnation: randomID(), polled: map[watch.Topic]time.Time{}}
+	return &Hub{now: wallClock, incarnation: randomID(), polled: map[watch.Topic]time.Time{}, started: map[*Connection]time.Time{}}
 }
 
 func newSubscriptionState(connectedAt time.Time) *subscriptionState {
 	return &subscriptionState{
-		connectedAt: connectedAt, delivered: map[string]DeliveredEvent{},
+		connectedAt: connectedAt, newsFrom: time.Unix(0, 0), delivered: map[string]DeliveredEvent{},
 		unread: map[watch.Topic]time.Time{}, catchUps: map[forge.AccountID]*catchUp{},
 	}
 }
@@ -337,11 +348,18 @@ func (s *Connection) Close() {
 	h.changed()
 }
 
+var stateAfter = map[watch.Kind]string{
+	watch.KindMerged: watch.StateMerged, watch.KindClosed: watch.StateClosed, watch.KindReopened: watch.StateOpen,
+}
+
 // admits marks an event the session receives as delivered, so it is once, and reports whether the session's filters
 // and pause allow it.
 func (s *Connection) admits(e watch.Event) bool {
 	if !s.receives(e) {
 		return false
+	}
+	if state, ok := stateAfter[e.Kind]; ok {
+		s.policy.SetState(e.Topic, state)
 	}
 	if _, seen := s.delivered[e.ID]; seen {
 		return false

@@ -28,6 +28,15 @@ func (p *Policy) Watch(topic WatchedTopic) {
 	}
 }
 
+// SetState notes what became of a watched topic.
+func (p *Policy) SetState(topic Topic, state string) {
+	for i := range p.watched {
+		if sameTopic(p.watched[i].Topic, topic) {
+			p.watched[i].State = state
+		}
+	}
+}
+
 // Unwatch records an exclusion even if no manual watch existed. The coordinator
 // separately reports whether an author-derived effective watch existed.
 func (p *Policy) Unwatch(topic Topic) bool {
