@@ -1,4 +1,6 @@
 # Gitika
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-pantafive-gitika-caa7b604/badge.svg)](https://www.tensorblock.co/mcp/servers/github-pantafive-gitika-caa7b604)
+
 
 A menu bar app that turns GitHub and GitLab notifications into a short list of things that need you. Banners follow that list: something entering it notifies once, and leaving it is quiet. Rules hide CI chatter and bot noise in the event stream; "your turn" cards show the pull requests where someone is waiting for your answer. Several accounts at once, including GitHub Enterprise and self-hosted GitLab.
 
