@@ -422,6 +422,70 @@ func TestAPipelineThatFailedWithoutAJobIsReported(t *testing.T) {
 	}, tell(poll(t, watcher, valveMR)))
 }
 
+func TestACanceledPipelineIsReportedOnce(t *testing.T) {
+	fake, watcher := newWatchForge(t)
+	poll(t, watcher, valveMR)
+	canceled := func(minute int, jobs ...string) {
+		fake.head = headJSON("mergeRequestHead", 0, changes{"headPipeline": pipelineJSON("CANCELED", at(minute), jobs...)})
+	}
+
+	canceled(6)
+	assert.Empty(t, poll(t, watcher, valveMR), "a push may have canceled it")
+	assert.Equal(t, []told{
+		{"octo-org/launch/rocket!5:gid://gitlab/Ci::Pipeline/3:2026-10-12T09:06:00Z", "pipeline canceled", "", watch.KindCheckFailed, false},
+	}, tell(poll(t, watcher, valveMR)))
+	assert.Empty(t, poll(t, watcher, valveMR))
+
+	canceled(8)
+	assert.Len(t, poll(t, watcher, valveMR), 1, "it was started and canceled again")
+	assert.Empty(t, poll(t, watcher, valveMR))
+
+	canceled(9, jobJSON("1", "lint", false))
+	assert.Equal(t, []string{"check lint failed"}, summaries(poll(t, watcher, valveMR)))
+	assert.Empty(t, poll(t, watcher, valveMR), "the pipeline adds nothing to its failed job")
+}
+
+// GitLab never shows the pipeline of another commit, so after a push the merge request has none until the next one is made.
+func TestAPipelineCanceledByANewerPushIsNoNews(t *testing.T) {
+	const pushed = "decaf0"
+	canceled := pipelineJSON("CANCELED", at(6))
+	ofPush := func(pipeline json.RawMessage) changes {
+		return changes{"diffHeadSha": pushed, "headPipeline": json.RawMessage(strings.ReplaceAll(string(pipeline), "Pipeline/3", "Pipeline/4"))}
+	}
+	fake, watcher := newWatchForge(t)
+	for _, head := range []changes{
+		{"headPipeline": pipelineJSON("RUNNING", nil)},
+		{"headPipeline": canceled},
+		{"diffHeadSha": pushed, "headPipeline": nil},
+		ofPush(pipelineJSON("RUNNING", nil)),
+		ofPush(canceled),
+	} {
+		fake.head = headJSON("mergeRequestHead", 0, head)
+		assert.Empty(t, poll(t, watcher, valveMR))
+	}
+
+	assert.Equal(t, []string{"pipeline canceled"}, summaries(poll(t, watcher, valveMR)), "nobody pushed after the new one was canceled")
+}
+
+func TestSinceReportsAPipelineCanceledMeanwhile(t *testing.T) {
+	fake, watcher := newWatchForge(t)
+	fake.head = headJSON("mergeRequestHead", 0, changes{"headPipeline": pipelineJSON("CANCELED", at(6))})
+
+	catch, err := watcher.Since(t.Context(), []watch.Topic{valveMR}, at(1))
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"pipeline canceled"}, summaries(catch.Events))
+	assert.Empty(t, poll(t, watcher, valveMR))
+}
+
+func summaries(events []watch.Event) []string {
+	var said []string
+	for _, event := range events {
+		said = append(said, event.Summary)
+	}
+	return said
+}
+
 func TestPollKeepsAChangeItCouldNotReadForTheNextPoll(t *testing.T) {
 	fake, watcher := newWatchForge(t)
 	poll(t, watcher, valveMR)
