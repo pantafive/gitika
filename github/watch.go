@@ -44,7 +44,7 @@ var changeSelections = map[watch.TopicType]selection{
 	// reviews moves with each.
 	watch.TopicPullRequest: {field: "pullRequest", fields: `updatedAt headRefOid state isDraft mergeable
 comments { totalCount } reviews(states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { totalCount }
-commits(last: 1) { nodes { commit { checkSuites(last: 100) { nodes { conclusion } } statusCheckRollup { state contexts {
+commits(last: 1) { nodes { commit { checkSuites(last: 100) { nodes { conclusion updatedAt } } statusCheckRollup { state contexts {
   checkRunCountsByState { state count } statusContextCountsByState { state count }
 } } } } }`},
 	// Label changes and cross-references may leave updatedAt alone; the timeline count moves with each of them.

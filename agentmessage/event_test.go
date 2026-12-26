@@ -21,6 +21,16 @@ func TestCodexCheckDetails(t *testing.T) {
 	assert.Equal(t, "### CI check failed\n\nPR: octo-org/rocket#12\nTitle: \"Fix launch sequence\"\nTime: 2026-10-27T12:30:00Z\nEvent: check Unit tests failed\n\nLink: https://github.com/octo-org/rocket/actions/runs/42/job/43\n\nKind: check_failed\nEvent ID: check:42:FAILURE", Detailed(titled(e, "Fix launch sequence")))
 }
 
+func TestRunsThatWaitForApprovalAreNotCalledFailed(t *testing.T) {
+	e := watch.Event{
+		ID: "approval:a1a1a1a:ACTION_REQUIRED", Kind: watch.KindCheckFailed,
+		Topic:   watch.Topic{Repository: "octo-org/rocket", Number: 12, Type: watch.TopicPullRequest},
+		Summary: "workflow runs wait for approval", URL: "https://github.com/octo-org/rocket/pull/12",
+	}
+
+	assert.Equal(t, "CI needs action · octo-org/rocket#12\nworkflow runs wait for approval\nhttps://github.com/octo-org/rocket/pull/12", Compact(e))
+}
+
 func TestACancelledRunIsNotCalledFailed(t *testing.T) {
 	e := watch.Event{
 		ID: "run:7:2026-10-27T12:30:00Z:CANCELLED", Kind: watch.KindCheckFailed,
