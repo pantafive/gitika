@@ -113,6 +113,14 @@ picture after-restart
 xdotool key ctrl+4 sleep 1
 click 374 246 # Connect Claude Code
 check "Claude Code has the hooks" grep -q gitika ~/.claude/settings.json
+check "Claude Code has the server" claude mcp get gitika
+sleep 3
+click 374 246 # Disconnect it
+check "a disconnected Claude Code has no hook" sh -c '! grep gitika ~/.claude/settings.json'
+check "a disconnected Claude Code has no server" sh -c '! claude mcp list | grep gitika'
+sleep 3
+click 374 246 # Connect it again
+check "Claude Code has the hooks again" grep -q gitika ~/.claude/settings.json
 sleep 3
 click 374 312 # Connect Codex
 check "Codex has the hooks" grep -q gitika ~/.codex/hooks.json
