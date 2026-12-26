@@ -29,8 +29,14 @@ const steps = {
     await tab("Settings");
     for (const client of ["Claude Code", "Codex"]) {
       const row = page.locator("li.agent").filter({ hasText: client });
-      await row.getByRole("button", { name: "Connect", exact: true }).click();
-      await row.getByText(/^(Connected|Needs approval)$/).waitFor({ timeout: 40000 });
+      const connect = async () => {
+        await row.getByRole("button", { name: "Connect", exact: true }).click();
+        await row.getByText(/^(Connected|Needs approval)$/).waitFor({ timeout: 40000 });
+      };
+      await connect();
+      await row.getByRole("button", { name: "Disconnect", exact: true }).click();
+      await row.getByText("Not connected", { exact: true }).waitFor({ timeout: 40000 });
+      await connect();
     }
     await page.getByRole("switch", { name: "Open at login" }).click();
     await page.waitForTimeout(1000);
