@@ -80,6 +80,13 @@ func TestSinceReportsChecksThatFinishedAfterTheMark(t *testing.T) {
 			want:   []string{"run:8:2026-10-14T09:05:00Z:CANCELLED"},
 		},
 		{
+			name:   "run that failed without a runner after the mark",
+			rollup: "FAILURE",
+			checks: []map[string]any{ciJob(checkRun(101, "test", "COMPLETED", "CANCELLED", 5))},
+			suites: []map[string]any{endedAfter(endedRun(7, "CI", "FAILURE", 5), 15)},
+			want:   []string{"run:7:2026-10-14T09:05:00Z:FAILURE"},
+		},
+		{
 			name:   "run cancelled long before the mark and moved by GitHub since",
 			rollup: "FAILURE",
 			suites: []map[string]any{movedLater(endedRun(7, "CI", "CANCELLED", -monthsAgo))},

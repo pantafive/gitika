@@ -200,3 +200,25 @@ func TestWorkOfAGitLabInstalledUnderAPathNamesTheProjectAlone(t *testing.T) {
 	require.Len(t, work, 1)
 	assert.Equal(t, inbox.SubjectRef{Repository: "octo-group/rocket", Subject: inbox.SubjectPullRequest, Number: 42}, work[0].SubjectRef)
 }
+
+func TestACanceledPipelineNeedsTheAuthor(t *testing.T) {
+	client := newForge(t, map[string]http.HandlerFunc{
+		"GET /api/v4/merge_requests": func(w http.ResponseWriter, _ *http.Request) {
+			writeBody(t, w, `[{"iid":42,"web_url":"https://gitlab.example.com/octo-group/rocket/-/merge_requests/42"}]`)
+		},
+		"GET /api/v4/issues": func(w http.ResponseWriter, _ *http.Request) { writeBody(t, w, `[]`) },
+		"POST /api/graphql": func(w http.ResponseWriter, _ *http.Request) {
+			writeBody(t, w, `{"data":{"p0":{"target":{
+				"iid":"42","title":"Check launch sequence","state":"opened","webUrl":"https://gitlab.example.com/octo-group/rocket/-/merge_requests/42",
+				"author":{"username":"jane-doe"},"headPipeline":{"status":"CANCELED"}
+			}}}}`)
+		},
+	})
+
+	work, err := client.Work(t.Context())
+
+	require.NoError(t, err)
+	items := attention.WorkItems(forge.Account{ID: testAccount, Login: "jane-doe"}, work, nil)
+	require.Len(t, items, 1)
+	assert.Equal(t, []attention.WorkReason{attention.CIFailed}, items[0].Reasons)
+}

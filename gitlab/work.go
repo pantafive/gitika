@@ -29,8 +29,9 @@ reviewers(first:20) {nodes {username mergeRequestInteraction {reviewState}} page
 headPipeline {status updatedAt finishedAt}`
 
 var checksByPipeline = map[string]inbox.Checks{
-	"SUCCESS": inbox.ChecksPassing,
-	"FAILED":  inbox.ChecksFailing,
+	"SUCCESS":  inbox.ChecksPassing,
+	"FAILED":   inbox.ChecksFailing,
+	"CANCELED": inbox.ChecksFailing,
 }
 
 // mergeStatus tells whether GitLab has looked for merge conflicts. DetailedMergeStatus would name a conflict that a push

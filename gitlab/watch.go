@@ -94,9 +94,9 @@ type topicHead struct {
 	}
 }
 
-// checks are the failed jobs of the head pipeline and its end: that it passed, or that it failed without a job, as with
-// an invalid configuration.
-func (h topicHead) checks() []watch.Event {
+// checks are the failed jobs of the head pipeline and its end: that it passed, or that it was canceled or failed without
+// a job, as with an invalid configuration.
+func (h topicHead) checks(isCanceled bool) []watch.Event {
 	var events []watch.Event
 	add := func(kind watch.Kind, id, path, summary string, at time.Time) {
 		link := path
@@ -114,7 +114,10 @@ func (h topicHead) checks() []watch.Event {
 	switch {
 	case pipeline.Status == "SUCCESS":
 		add(watch.KindChecksPassed, pipeline.ID, pipeline.Path, "all checks passed", pipeline.FinishedAt)
-	case pipeline.Status == "FAILED" && len(events) == 0:
+	case len(events) > 0:
+	case isCanceled:
+		add(watch.KindCheckFailed, pipeline.ID, pipeline.Path, "pipeline canceled", pipeline.FinishedAt)
+	case pipeline.Status == "FAILED":
 		add(watch.KindCheckFailed, pipeline.ID, pipeline.Path, "pipeline failed", pipeline.FinishedAt)
 	}
 	return events
@@ -395,6 +398,13 @@ func (w *Watcher) read(
 	return catch, rest, errors.Join(problems...)
 }
 
+// isCanceled reports a cancellation by someone. A push cancels the pipeline of the commit before it, maybe a moment before
+// the merge request moves to the new one, so it takes a second look.
+func (s topicSnapshot) isCanceled(head topicHead) bool {
+	before, now := s.head.HeadPipeline, head.HeadPipeline
+	return now.Status == "CANCELED" && before.Status == now.Status && before.ID == now.ID
+}
+
 // changes returns the events the previous snapshot has not seen, oldest first, and the snapshot that has.
 func (w *Watcher) changes(ctx context.Context, topic watch.Topic, head topicHead, previous topicSnapshot) ([]watch.Event, topicSnapshot, error) {
 	happened, err := w.activity(ctx, topic, head, previous)
@@ -435,7 +445,7 @@ func (w *Watcher) activity(ctx context.Context, topic watch.Topic, head topicHea
 	if err != nil {
 		return nil, err
 	}
-	events := head.checks()
+	events := head.checks(previous.isCanceled(head))
 	for _, note := range notes {
 		if event, ok := note.event(topic); ok {
 			events = append(events, event)

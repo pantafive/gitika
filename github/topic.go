@@ -2,7 +2,6 @@ package github
 
 import (
 	"cmp"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,24 +17,20 @@ const (
 	mergeConflicting = "CONFLICTING"
 	rollupSuccess    = "SUCCESS"
 	suiteCompleted   = "COMPLETED"
+	stateOpen        = "OPEN"
 	stateMerged      = "MERGED"
 	reviewPending    = "PENDING"
 	checkCancelled   = "CANCELLED"
+	startupFailure   = "STARTUP_FAILURE"
+	actionRequired   = "ACTION_REQUIRED"
 )
 
 var failedCheckRun = map[string]string{
-	"FAILURE":         "failed",
-	"TIMED_OUT":       "timed out",
-	"ACTION_REQUIRED": "needs action",
-	"STARTUP_FAILURE": "failed to start",
-	checkCancelled:    "cancelled",
-}
-
-// A cancelled run leaves up to hundreds of cancelled checks, and one that fails to start leaves none, so both are told
-// of the run as a whole.
-var abortedRun = map[string]string{
-	checkCancelled:    "cancelled",
-	"STARTUP_FAILURE": "failed to start",
+	"FAILURE":      "failed",
+	"TIMED_OUT":    "timed out",
+	actionRequired: "needs action",
+	startupFailure: "failed to start",
+	checkCancelled: "cancelled",
 }
 
 var failedStatusContext = map[string]string{
@@ -46,6 +41,9 @@ var failedStatusContext = map[string]string{
 // GitHub counts the checks of the workflow runs these events start in the rollup of a commit; it leaves out manual and
 // scheduled runs and those another workflow starts. It counts some of those GitHub starts itself, such as a code scan.
 var rollupRunEvents = []string{"push", "pull_request", "pull_request_target", "pull_request_review", "deployment_status"}
+
+// brokenFileSpan is how long a run lasts at most when GitHub cannot read its workflow file.
+const brokenFileSpan = 2 * time.Second
 
 // maxRunSpan is how long after its creation a run can end: it may be started again for 30 days and then last for 35.
 const maxRunSpan = 65 * 24 * time.Hour
@@ -84,6 +82,7 @@ type changePayload struct {
 				CheckSuites struct {
 					Nodes []struct {
 						Conclusion string `json:"conclusion"`
+						UpdatedAt  string `json:"updatedAt"`
 					} `json:"nodes"`
 				} `json:"checkSuites"`
 				StatusCheckRollup struct {
@@ -111,7 +110,8 @@ type fingerprint struct {
 	reviews       int
 	rollup        string
 	failingChecks int
-	abortedRuns   int
+	// failedRuns tells when each ended: one started again may end the same way before the next poll.
+	failedRuns string
 }
 
 func (p changePayload) fingerprint() fingerprint {
@@ -131,8 +131,8 @@ func (p changePayload) fingerprint() fingerprint {
 		result.failingChecks = failingCount(rollup.Contexts.CheckRuns, failedCheckRun) +
 			failingCount(rollup.Contexts.StatusContexts, failedStatusContext)
 		for _, suite := range node.Commit.CheckSuites.Nodes {
-			if _, ok := abortedRun[suite.Conclusion]; ok {
-				result.abortedRuns++
+			if failedCheckRun[suite.Conclusion] != "" {
+				result.failedRuns += suite.Conclusion + suite.UpdatedAt
 			}
 		}
 	}
@@ -300,7 +300,7 @@ type checkSuite struct {
 	WorkflowRun suiteRun  `json:"workflowRun"`
 }
 
-func (s checkSuite) abortedEvent() watch.Event {
+func (s checkSuite) failure() watch.Event {
 	run := s.WorkflowRun
 	return watch.Event{
 		ID:      "run:" + strconv.FormatInt(run.DatabaseID, 10) + ":" + s.UpdatedAt.Format(time.RFC3339) + ":" + s.Conclusion,
@@ -308,7 +308,7 @@ func (s checkSuite) abortedEvent() watch.Event {
 		Kind:    watch.KindCheckFailed,
 		At:      s.UpdatedAt,
 		URL:     run.URL,
-		Summary: cmp.Or(run.title(), "a workflow run") + " " + abortedRun[s.Conclusion],
+		Summary: cmp.Or(run.title(), "a workflow run") + " " + failedCheckRun[s.Conclusion],
 	}
 }
 
@@ -333,23 +333,54 @@ type headCommit struct {
 	} `json:"statusCheckRollup"`
 }
 
-// abortedRuns are the runs that were cancelled or failed to start, of those GitHub counts in the rollup. GitHub moves a
-// suite once more some three months after its end, and its run is no news then.
-func (h headCommit) abortedRuns() []checkSuite {
+// untoldRuns are the runs that ended without success and have no failed check to tell of it, of those GitHub counts in
+// the rollup: a cancelled run leaves up to hundreds of cancelled checks, one that fails to start leaves none, and one
+// that found no machine is a failure whose checks are cancelled.
+func (h headCommit) untoldRuns() []checkSuite {
 	return slices.DeleteFunc(slices.Clone(h.CheckSuites.Nodes), func(s checkSuite) bool {
-		hasCheck := slices.ContainsFunc(h.StatusCheckRollup.Contexts.Nodes, func(c checkContext) bool {
-			return c.CheckSuite.DatabaseID == s.DatabaseID
-		})
+		hasCheck, isTold := false, false
+		for _, c := range h.StatusCheckRollup.Contexts.Nodes {
+			if c.CheckSuite.DatabaseID == s.DatabaseID {
+				_, isFailure := c.failure()
+				hasCheck, isTold = true, isTold || isFailure
+			}
+		}
 		isRun := s.WorkflowRun.DatabaseID != 0
-		isMovedLater := s.UpdatedAt.Sub(s.CreatedAt) > maxRunSpan
-		return abortedRun[s.Conclusion] == "" || !isRun || isMovedLater || !s.countsInRollup() && !hasCheck
+		lasted := s.UpdatedAt.Sub(s.CreatedAt)
+		// GitHub moves a suite once more some three months after its end, and its run is no news then.
+		isMovedLater := lasted > maxRunSpan
+		isNeverAllowed := s.Conclusion != actionRequired && h.isUnapproved(s)
+		return failedCheckRun[s.Conclusion] == "" || !isRun || isTold || isMovedLater || isNeverAllowed || !s.countsInRollup() && !hasCheck
+	})
+}
+
+// isUnapproved reports whether nobody has allowed the run to start. GitHub fails such a run once the pull request moves
+// on or closes, or after 30 days.
+func (h headCommit) isUnapproved(s checkSuite) bool {
+	hasCheck := slices.ContainsFunc(h.StatusCheckRollup.Contexts.Nodes, func(c checkContext) bool {
+		return c.CheckSuite.DatabaseID == s.DatabaseID
+	})
+	isGivenUp := s.Conclusion == "FAILURE" && !hasCheck && s.UpdatedAt.Sub(s.CreatedAt) > brokenFileSpan
+	return s.Conclusion == actionRequired || isGivenUp
+}
+
+// isReplaced reports whether the workflow ran again for the commit, as it does when the pull request is opened again.
+func (h headCommit) isReplaced(s checkSuite) bool {
+	return slices.ContainsFunc(h.CheckSuites.Nodes, func(later checkSuite) bool {
+		return later.CreatedAt.After(s.CreatedAt) && later.WorkflowRun.Event == s.WorkflowRun.Event && later.WorkflowRun.Workflow == s.WorkflowRun.Workflow
+	})
+}
+
+func (h headCommit) awaitsApproval() bool {
+	return slices.ContainsFunc(h.CheckSuites.Nodes, func(s checkSuite) bool {
+		return s.countsInRollup() && h.isUnapproved(s) && !h.isReplaced(s)
 	})
 }
 
 // hasPassed reports whether every check is green and none is to come: the rollup is a success between two jobs of a
-// workflow run too, and while a run waits for its turn.
+// workflow run too, while a run waits for its turn, and while it waits for someone to allow it.
 func (h headCommit) hasPassed() bool {
-	return h.StatusCheckRollup.State == rollupSuccess && !slices.ContainsFunc(h.CheckSuites.Nodes, func(s checkSuite) bool {
+	return h.StatusCheckRollup.State == rollupSuccess && !h.awaitsApproval() && !slices.ContainsFunc(h.CheckSuites.Nodes, func(s checkSuite) bool {
 		return s.countsInRollup() && s.Status != suiteCompleted
 	})
 }
@@ -436,21 +467,39 @@ func (d detailPayload) items() map[string]time.Time {
 
 func (d detailPayload) failingChecks() map[string]watch.Event {
 	failing := map[string]watch.Event{}
+	// A push often cancels what still runs for the commit before it. GitHub moves the head of the pull request a little
+	// after the branch, and never once the pull request is closed.
+	isSuperseded := d.HeadRef != nil && d.HeadRef.Target.Oid != d.HeadRefOid
 	for _, c := range d.head().StatusCheckRollup.Contexts.Nodes {
-		if event, ok := c.failure(); ok {
+		if event, ok := c.failure(); ok && (!isSuperseded || c.Conclusion != checkCancelled) {
 			failing[event.ID] = event
 		}
 	}
-	for _, s := range d.head().abortedRuns() {
-		event := s.abortedEvent()
+	for _, s := range d.head().untoldRuns() {
+		event := s.failure()
+		if s.Conclusion == actionRequired {
+			if d.State != stateOpen {
+				continue
+			}
+			event = d.awaitsApproval(s.UpdatedAt)
+		}
+		if _, isKnown := failing[event.ID]; isKnown || isSuperseded && s.Conclusion != startupFailure {
+			continue
+		}
 		failing[event.ID] = event
 	}
-	// A push often cancels what still runs for the commit before it. GitHub moves the head of the pull request a little
-	// after the branch, and never once the pull request is closed.
-	if d.HeadRef != nil && d.HeadRef.Target.Oid != d.HeadRefOid {
-		maps.DeleteFunc(failing, func(id string, _ watch.Event) bool { return strings.HasSuffix(id, ":"+checkCancelled) })
-	}
 	return failing
+}
+
+// awaitsApproval is one event for all the runs of the head that a maintainer has to allow, as those of a newcomer.
+func (d detailPayload) awaitsApproval(since time.Time) watch.Event {
+	return watch.Event{
+		ID:      "approval:" + d.HeadRefOid + ":" + actionRequired,
+		Kind:    watch.KindCheckFailed,
+		At:      since,
+		URL:     d.URL,
+		Summary: "workflow runs wait for approval",
+	}
 }
 
 // Mergeability is computed lazily and reads UNKNOWN until GitHub gets to it, so UNKNOWN keeps the last known value.
@@ -471,7 +520,9 @@ type snapshot struct {
 	commits   int
 	mergeable string
 	passed    bool
-	failures  map[string]bool
+	// awaitsApproval holds the pass back until a run is allowed, which moves the fingerprint.
+	awaitsApproval bool
+	failures       map[string]bool
 }
 
 func newSnapshot(previous snapshot, current fingerprint, detail detailPayload) snapshot {
@@ -491,14 +542,15 @@ func newSnapshot(previous snapshot, current fingerprint, detail detailPayload) s
 		since = previous.since // the details have nothing older, so seen could not tell it from new
 	}
 	return snapshot{
-		fingerprint: current,
-		since:       since,
-		seen:        seen,
-		headOid:     detail.HeadRefOid,
-		commits:     detail.Commits.TotalCount,
-		mergeable:   knownMergeable(previous.mergeable, detail.Mergeable),
-		passed:      detail.head().hasPassed(),
-		failures:    failures,
+		fingerprint:    current,
+		since:          since,
+		seen:           seen,
+		headOid:        detail.HeadRefOid,
+		commits:        detail.Commits.TotalCount,
+		mergeable:      knownMergeable(previous.mergeable, detail.Mergeable),
+		passed:         detail.head().hasPassed(),
+		awaitsApproval: detail.head().awaitsApproval(),
+		failures:       failures,
 	}
 }
 
@@ -523,7 +575,7 @@ func snapshotAt(since time.Time, detail detailPayload) snapshot {
 
 // While the checks are green and a workflow run goes on, only the details tell when it ends.
 func (s snapshot) isStale(current fingerprint, mergeable string) bool {
-	awaitsRun := current.rollup == rollupSuccess && !s.passed
+	awaitsRun := current.rollup == rollupSuccess && !s.passed && !s.awaitsApproval
 	return awaitsRun || s.fingerprint != current || knownMergeable(s.mergeable, mergeable) != s.mergeable
 }
 

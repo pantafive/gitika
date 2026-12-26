@@ -119,6 +119,9 @@ func heading(e watch.Event) string {
 		if strings.HasSuffix(e.ID, ":CANCELLED") {
 			return "CI cancelled"
 		}
+		if strings.HasSuffix(e.ID, ":ACTION_REQUIRED") {
+			return "CI needs action"
+		}
 		return "CI check failed"
 	case watch.KindChecksPassed:
 		return "CI checks passed"

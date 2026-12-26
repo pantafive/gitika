@@ -2,6 +2,7 @@ package github_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -20,6 +21,12 @@ func endedRun(id int, workflow, conclusion string, at int) map[string]any {
 			"databaseId": id, "event": "pull_request", "url": rocketRunURL, "workflow": map[string]any{"name": workflow},
 		},
 	}
+}
+
+func endedAfter(run map[string]any, minutes int) map[string]any {
+	ended, _ := time.Parse(time.RFC3339, run["updatedAt"].(string))
+	run["createdAt"] = ended.Add(-time.Duration(minutes) * time.Minute).Format(time.RFC3339)
+	return run
 }
 
 func movedLater(run map[string]any) map[string]any {
@@ -92,6 +99,65 @@ func TestPollReportsARunThatEndedWithoutAVerdict(t *testing.T) {
 				ID: "check:101:CANCELLED", Kind: watch.KindCheckFailed, Topic: rocket12, At: minute(5),
 				URL: rocketRunURL + "/job/101", Summary: "check build cancelled",
 			}},
+		},
+		{
+			name:   "run that failed because GitHub found no machine for its job",
+			checks: []map[string]any{ciJob(checkRun(101, "test", "COMPLETED", "CANCELLED", 5))},
+			suites: []map[string]any{endedAfter(endedRun(7, "CI", "FAILURE", 5), 15)},
+			want: []watch.Event{{
+				ID: "run:7:2026-10-14T09:05:00Z:FAILURE", Kind: watch.KindCheckFailed, Topic: rocket12, At: minute(5),
+				URL: rocketRunURL, Title: "CI workflow run", Summary: "CI workflow run failed",
+			}},
+		},
+		{
+			name: "run that failed with a job cancelled and the others passed",
+			checks: []map[string]any{
+				ciJob(checkRun(101, "lint", "COMPLETED", "SUCCESS", 4)),
+				ciJob(checkRun(102, "test", "COMPLETED", "CANCELLED", 5)),
+			},
+			suites: []map[string]any{endedAfter(endedRun(7, "CI", "FAILURE", 5), 15)},
+			want: []watch.Event{{
+				ID: "run:7:2026-10-14T09:05:00Z:FAILURE", Kind: watch.KindCheckFailed, Topic: rocket12, At: minute(5),
+				URL: rocketRunURL, Title: "CI workflow run", Summary: "CI workflow run failed",
+			}},
+		},
+		{
+			name:   "run whose workflow file is broken fails at once and has no checks",
+			suites: []map[string]any{endedRun(7, ".github/workflows/ci.yml", "FAILURE", 5)},
+			want: []watch.Event{{
+				ID: "run:7:2026-10-14T09:05:00Z:FAILURE", Kind: watch.KindCheckFailed, Topic: rocket12, At: minute(5),
+				URL: rocketRunURL, Title: ".github/workflows/ci.yml workflow run", Summary: ".github/workflows/ci.yml workflow run failed",
+			}},
+		},
+		{
+			name: "runs nobody has allowed to start are one event",
+			suites: []map[string]any{
+				endedRun(7, "CI", "ACTION_REQUIRED", 4), endedRun(8, "Lint", "ACTION_REQUIRED", 5),
+			},
+			want: []watch.Event{{
+				ID: "approval:a1a1a1a:ACTION_REQUIRED", Kind: watch.KindCheckFailed, Topic: rocket12, At: minute(4),
+				URL: rocketPullURL, Summary: "workflow runs wait for approval",
+			}},
+		},
+		{
+			name:   "run that GitHub fails when nobody has allowed it to start",
+			suites: []map[string]any{endedAfter(endedRun(7, "CI", "FAILURE", 5), 2)},
+		},
+		{
+			name: "run cancelled after one of its checks failed",
+			checks: []map[string]any{
+				ciJob(checkRun(101, "lint", "COMPLETED", "FAILURE", 4)),
+				ciJob(checkRun(102, "test", "COMPLETED", "CANCELLED", 5)),
+			},
+			suites: []map[string]any{endedRun(7, "CI", "CANCELLED", 5)},
+			want: []watch.Event{{
+				ID: "check:101:FAILURE", Kind: watch.KindCheckFailed, Topic: rocket12, At: minute(4),
+				URL: rocketRunURL + "/job/101", Title: "CI workflow run", Summary: "check lint failed",
+			}},
+		},
+		{
+			name:   "skipped and neutral runs are no failures",
+			suites: []map[string]any{endedRun(7, "CI", "SKIPPED", 5), endedRun(8, "Lint", "NEUTRAL", 5)},
 		},
 		{
 			name: "checks cancelled after another of the run failed",
@@ -169,6 +235,117 @@ func TestRunStartedAgainAndCancelledAgainIsAnotherEvent(t *testing.T) {
 	assert.Equal(t, []string{"run:7:2026-10-14T09:08:00Z:CANCELLED"}, eventIDs(events))
 }
 
+func TestPassWaitsForTheRunsNobodyHasAllowedToStart(t *testing.T) {
+	const approved = "octo-org/rocket#12:checks_passed:a1a1a1a:2026-10-14T09:08:00Z"
+	license := checkRun(101, "license", "COMPLETED", "SUCCESS", 5)
+	waiting := endedRun(7, "CI", "ACTION_REQUIRED", 5)
+	cases := map[string]struct {
+		next []map[string]any
+		want []string
+	}{
+		"allowed and passed between two polls": {next: []map[string]any{endedAfter(endedRun(7, "CI", "SUCCESS", 8), 3)}, want: []string{approved}},
+		"never allowed":                        {next: []map[string]any{endedAfter(endedRun(7, "CI", "FAILURE", 8), 3)}, want: []string{}},
+	}
+	for name, given := range cases {
+		t.Run(name, func(t *testing.T) {
+			pullRequest := newRocketPullRequest()
+			fake, watcher := newForge(t, pullRequest)
+			poll(t, watcher, rocket12)
+			fake.update(func() {
+				pullRequest.rollup, pullRequest.checks, pullRequest.suites = "SUCCESS", []map[string]any{license}, []map[string]any{waiting}
+			})
+			waits := poll(t, watcher, rocket12)
+			read := fake.count("detail")
+			for range 5 {
+				assert.Empty(t, poll(t, watcher, rocket12))
+			}
+			assert.Equal(t, read, fake.count("detail"), "a wait for approval is not read again on every poll")
+			fake.update(func() { pullRequest.suites = given.next })
+
+			events := poll(t, watcher, rocket12)
+			read = fake.count("detail")
+			assert.Empty(t, poll(t, watcher, rocket12))
+
+			assert.Equal(t, []string{"approval:a1a1a1a:ACTION_REQUIRED"}, eventIDs(waits))
+			assert.Equal(t, given.want, eventIDs(events))
+			assert.Equal(t, read, fake.count("detail"))
+		})
+	}
+}
+
+func TestPassComesAfterThePullRequestIsOpenedAgain(t *testing.T) {
+	license := checkRun(101, "license", "COMPLETED", "SUCCESS", 5)
+	pullRequest := newRocketPullRequest()
+	fake, watcher := newForge(t, pullRequest)
+	poll(t, watcher, rocket12)
+	fake.update(func() {
+		pullRequest.rollup, pullRequest.checks = "SUCCESS", []map[string]any{license}
+		pullRequest.suites = []map[string]any{endedRun(7, "CI", "ACTION_REQUIRED", 5)}
+	})
+	waits := poll(t, watcher, rocket12)
+	failedByGitHub := endedAfter(endedRun(7, "CI", "FAILURE", 7), 2)
+	fake.update(func() {
+		pullRequest.suites = []map[string]any{failedByGitHub, endedRun(8, "CI", "ACTION_REQUIRED", 8)}
+	})
+	openedAgain := poll(t, watcher, rocket12)
+	fake.update(func() {
+		pullRequest.suites = []map[string]any{failedByGitHub, endedAfter(endedRun(8, "CI", "SUCCESS", 10), 2)}
+	})
+
+	allowed := poll(t, watcher, rocket12)
+
+	assert.Equal(t, []string{"approval:a1a1a1a:ACTION_REQUIRED"}, eventIDs(waits))
+	assert.Empty(t, openedAgain)
+	assert.Equal(t, []string{"octo-org/rocket#12:checks_passed:a1a1a1a:2026-10-14T09:10:00Z"}, eventIDs(allowed))
+	assert.Empty(t, poll(t, watcher, rocket12))
+}
+
+func TestRunsOfAClosedPullRequestWaitForNobody(t *testing.T) {
+	pullRequest := newRocketPullRequest()
+	fake, watcher := newForge(t, pullRequest)
+	poll(t, watcher, rocket12)
+	fake.update(func() {
+		pullRequest.state = "CLOSED"
+		pullRequest.suites = []map[string]any{endedRun(7, "CI", "ACTION_REQUIRED", 5)}
+	})
+
+	assert.Empty(t, poll(t, watcher, rocket12))
+}
+
+// Started again and ended the same way, a run may leave every count as it was between two polls.
+func TestRunThatEndsTheSameWayBetweenTwoPollsIsAnotherEvent(t *testing.T) {
+	cases := map[string]struct {
+		conclusion, check string
+		want              string
+	}{
+		"cancelled":        {conclusion: "CANCELLED", check: "CANCELLED", want: "run:7:2026-10-14T09:08:00Z:CANCELLED"},
+		"without a runner": {conclusion: "FAILURE", check: "CANCELLED", want: "run:7:2026-10-14T09:08:00Z:FAILURE"},
+		"failed":           {conclusion: "FAILURE", check: "FAILURE", want: "check:102:FAILURE"},
+	}
+	for name, given := range cases {
+		t.Run(name, func(t *testing.T) {
+			pullRequest := newRocketPullRequest()
+			fake, watcher := newForge(t, pullRequest)
+			poll(t, watcher, rocket12)
+			end := func(check, at int) {
+				fake.update(func() {
+					pullRequest.checks = []map[string]any{ciJob(checkRun(check, "test", "COMPLETED", given.check, at))}
+					pullRequest.suites = []map[string]any{endedAfter(endedRun(7, "CI", given.conclusion, at), at)}
+				})
+			}
+			end(101, 5)
+			first := poll(t, watcher, rocket12)
+			end(102, 8)
+
+			second := poll(t, watcher, rocket12)
+
+			assert.Len(t, first, 1)
+			assert.Equal(t, []string{given.want}, eventIDs(second))
+			assert.Empty(t, poll(t, watcher, rocket12))
+		})
+	}
+}
+
 func TestCancelledRunThatGitHubMovesMonthsLaterIsNotReportedAgain(t *testing.T) {
 	run := endedRun(7, "CI", "CANCELLED", -monthsAgo)
 	pullRequest := newRocketPullRequest()
@@ -203,8 +380,10 @@ func TestAbortedRunDoesNotHoldThePassBack(t *testing.T) {
 }
 
 func TestRunCancelledForACommitThatIsNoLongerTheHeadIsNoNews(t *testing.T) {
-	cancelled := []map[string]any{endedRun(7, "CI", "CANCELLED", 5)}
-	cancelledCheck := []map[string]any{checkRun(101, "build", "COMPLETED", "CANCELLED", 5)}
+	cancelled := []map[string]any{endedRun(7, "CI", "CANCELLED", 5), endedAfter(endedRun(8, "Lint", "FAILURE", 5), 1)}
+	lint := ciJob(checkRun(102, "lint", "COMPLETED", "CANCELLED", 5))
+	lint["checkSuite"].(map[string]any)["databaseId"] = 8
+	cancelledCheck := []map[string]any{checkRun(101, "build", "COMPLETED", "CANCELLED", 5), lint}
 	pullRequest := newRocketPullRequest()
 	fake, watcher := newForge(t, pullRequest)
 	poll(t, watcher, rocket12)
