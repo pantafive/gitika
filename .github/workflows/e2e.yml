@@ -1,0 +1,147 @@
+name: e2e
+
+# The whole path on real desktops, with a made-up GitHub and a made-up model. Run it before a release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Agents talk to a made-up model on the runner.
+  ANTHROPIC_BASE_URL: http://127.0.0.1:18080
+  ANTHROPIC_API_KEY: sk-ant-e2e
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+  # Without it the watch tool hides behind a tool search the made-up model does not run.
+  ENABLE_TOOL_SEARCH: "false"
+
+jobs:
+  build:
+    name: two versions for ${{ matrix.system }}
+    strategy:
+      matrix:
+        system: [linux, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A change of the scenarios alone runs on the versions built before.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: apps
+        with:
+          path: "9.0.*"
+          key: versions-${{ matrix.system }}-${{ hashFiles('**/*.go', 'go.sum', 'frontend/src/**', 'frontend/package-lock.json', 'build/**') }}
+      - name: GTK and WebKitGTK, which wails3 needs too, and the installer's compiler
+        if: steps.apps.outputs.cache-hit != 'true'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev nsis
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        if: steps.apps.outputs.cache-hit != 'true'
+        with:
+          version: "2026.11.5"
+          install_args: go node task go:github.com/wailsapp/wails/v3/cmd/wails3
+      - name: Build
+        if: steps.apps.outputs.cache-hit != 'true'
+        run: |
+          openssl ecparam -name prime256v1 -genkey -noout -out "$RUNNER_TEMP/key"
+          openssl ec -in "$RUNNER_TEMP/key" -pubout -out build/windows/update-keys.pem
+          for version in 9.0.0 9.0.1; do
+            mise exec -- build/release.sh ${{ matrix.system }} $version
+            if [ ${{ matrix.system }} = windows ]; then
+              UPDATE_SIGNING_KEY=$(cat "$RUNNER_TEMP/key") build/windows/sign-update.sh dist/Gitika-$version-windows-x64.zip
+            fi
+            mv dist $version
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: versions-${{ matrix.system }}
+          path: "9.0.*"
+
+  desktops:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: xfce, desktop: XFCE, packages: xfce4-panel xfwm4 xfdesktop4 xfce4-notifyd xfconf gnome-keyring }
+          - { name: kde, desktop: KDE, packages: plasma-desktop kwin-x11 gnome-keyring }
+          - { name: gnome, desktop: GNOME, packages: gnome-shell gnome-keyring }
+          - { name: gnome-appindicator, desktop: GNOME, indicator: "1", packages: gnome-shell gnome-shell-extension-appindicator gnome-keyring }
+    name: ubuntu, ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: versions-linux }
+      - name: Desktop, agents and the package
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${{ matrix.packages }} \
+            ./9.0.0/*.deb xvfb xdotool imagemagick dbus-x11 adwaita-icon-theme fonts-dejavu libsecret-tools
+          npm install -g @anthropic-ai/claude-code @openai/codex
+      - name: Run
+        env:
+          INDICATOR: ${{ matrix.indicator }}
+        run: |
+          sudo e2e/internet.sh 9.0.1 "$PWD/9.0.1" >internet.log 2>&1 &
+          PATH=/usr/bin:$PATH timeout 500 dbus-run-session -- e2e/linux.sh ${{ matrix.desktop }} /usr/bin/gitika pictures "$PWD/9.0.1"
+      - if: always()
+        run: tail -n 40 pictures/*.log internet.log
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "${{ matrix.name }}", path: pictures }
+
+  packages:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ["debian:13", "fedora:latest", "ubuntu:26.04"]
+    name: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: versions-linux }
+      # The sandbox of the window needs what a container does not get by default, and the runner is an Ubuntu, whose rule
+      # holds in its containers too.
+      - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+      - run: timeout 600 docker run --rm --privileged --shm-size 1g -v "$PWD:/gitika" -w /gitika ${{ matrix.system }} e2e/packages.sh 9.0.0 9.0.1 pictures
+      - if: always()
+        run: tail -n 40 pictures/*.log
+      - id: name
+        if: always()
+        run: |
+          echo "name=$(echo ${{ matrix.system }} | tr : -)" >>"$GITHUB_OUTPUT"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "${{ steps.name.outputs.name }}", path: pictures }
+
+  windows:
+    needs: build
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: versions-windows }
+      - name: Agents and Playwright
+        shell: bash
+        run: |
+          npm install -g @anthropic-ai/claude-code @openai/codex
+          npm install --prefix e2e --no-save playwright-core@1.66.1
+      - name: Run
+        shell: bash
+        timeout-minutes: 12
+        run: |
+          e2e/internet.sh 9.0.1 9.0.1 >internet.log 2>&1 &
+          e2e/windows.sh 9.0.0/Gitika-Setup.exe pictures
+      - if: always()
+        shell: bash
+        run: tail -n 40 pictures/*.log internet.log
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: windows, path: pictures }

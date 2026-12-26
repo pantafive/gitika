@@ -67,7 +67,9 @@ type Emitter interface {
 type Dependencies struct {
 	// Version is the release this build is, or empty for one built from source.
 	Version string
-	// Updates is nil in a build from source, which offers no update.
+	// Releases is nil in a build from source, which offers no update.
+	Releases Releases
+	// Updates is nil where a person installs the releases.
 	Updates Updater
 	// IsWindowOpen and UpdateQuiet hold an automatic update back: the window has to stay closed for that long, which
 	// outlasts any request the person's last action made.
@@ -281,6 +283,8 @@ func (s *Service) ServiceStartup(ctx context.Context, _ application.ServiceOptio
 		if version := s.deps.Updates.Unfinished(); version != "" {
 			s.failUpdate(version, nil)
 		}
+	}
+	if s.deps.Releases != nil {
 		s.polls.Go(func() { s.watchReleases(ctx) })
 	}
 	if s.deps.AgentSocket != "" {

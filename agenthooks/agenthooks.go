@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -32,13 +33,15 @@ const (
 
 // Hook is a command hook Gitika installs. Field order is the order it is written in.
 type Hook struct {
-	Type          string `json:"type"`
-	Command       string `json:"command"`
-	Async         bool   `json:"async,omitempty"`
-	AsyncRewake   bool   `json:"asyncRewake,omitempty"`
-	RewakeSummary string `json:"rewakeSummary,omitempty"`
-	RewakeMessage string `json:"rewakeMessage,omitempty"`
-	Timeout       int    `json:"timeout"`
+	Type    string `json:"type"`
+	Command string `json:"command"`
+	// Args, when set, has the agent start Command as a program, with no shell between.
+	Args          []string `json:"args,omitempty"`
+	Async         bool     `json:"async,omitempty"`
+	AsyncRewake   bool     `json:"asyncRewake,omitempty"`
+	RewakeSummary string   `json:"rewakeSummary,omitempty"`
+	RewakeMessage string   `json:"rewakeMessage,omitempty"`
+	Timeout       int      `json:"timeout"`
 }
 
 // Owned is the hook Gitika installs for one event.
@@ -47,18 +50,11 @@ type Owned struct {
 	Hook  Hook
 }
 
-// Commands is the command of each Gitika hook kind for one executable.
-type Commands func(kind string) string
-
 // The guard of a hook command: without the executable the test succeeds and the command ends quietly.
 const (
 	guardPrefix = "[ ! -x "
 	guardExec   = " ] || exec "
 )
-
-func CommandsFor(goos, executable string) Commands {
-	return func(kind string) string { return Command(goos, executable, kind) }
-}
 
 // ErrTemporaryLocation is a build that runs from where it will not stay.
 var ErrTemporaryLocation = errors.New("this copy of Gitika runs from a disk image or a temporary copy; move it to the Applications folder, open it from there, then connect again")
@@ -72,9 +68,9 @@ func CheckLocation(executable string) error {
 	return nil
 }
 
-// Command runs `gitika hook <kind>` and does nothing once Gitika was deleted, as its hooks may outlive it. On Windows an agent runs the hook in Git Bash, or in PowerShell when Git Bash
-// is missing, and no quoting of a command name reads the same in both; changing to the executable's folder and
-// running it from there does.
+// Command is the shell command that runs `gitika hook <kind>` and does nothing once Gitika was deleted, as its hooks may
+// outlive it. On Windows the shell is PowerShell or Git Bash, and no quoting of a command name reads the same in both;
+// changing to the executable's folder and running it from there does.
 func Command(goos, executable, kind string) string {
 	arguments := " " + Subcommand + " " + kind
 	if goos != "windows" {
@@ -128,7 +124,7 @@ type Installation struct {
 }
 
 func (i Installation) Matches(required Hook) bool {
-	return i.Count == 1 && i.Hook == required
+	return i.Count == 1 && reflect.DeepEqual(i.Hook, required)
 }
 
 // Installations holds each event's Installation, by event name.
@@ -173,7 +169,7 @@ func (d Document) Installed(data []byte, events []string) (Installations, error)
 			}
 			for _, raw := range hooks {
 				hook := contract(raw)
-				if !IsGitika(hook.Command) {
+				if !IsGitika(commandOf(raw)) {
 					continue
 				}
 				installation.Count++
@@ -401,15 +397,16 @@ func (d Document) entryHooks(entry json.RawMessage) ([]json.RawMessage, error) {
 	return shape.Hooks, nil
 }
 
-// commandOf reads only the command field, including from a malformed owned hook that Connect must replace.
+// commandOf reads only the command and its arguments, including from a malformed owned hook that Connect must replace.
 func commandOf(hook json.RawMessage) string {
 	var shape struct {
-		Command string `json:"command"`
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
 	}
 	if json.Unmarshal(hook, &shape) != nil {
 		return ""
 	}
-	return shape.Command
+	return strings.Join(append([]string{shape.Command}, shape.Args...), " ")
 }
 
 // Paths are written as they are: escaping & or < in them would only make the file harder to read.

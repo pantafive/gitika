@@ -379,6 +379,7 @@ const failureKeys: ReadonlyMap<string, Key> = new Map(
     rules_changed: "error.rules_changed",
     approval_cleanup_failed: "error.approval_cleanup_failed",
     account_token_cleanup_failed: "error.account_token_cleanup_failed",
+    no_keychain: "error.no_keychain",
     update_location: "error.update_location",
     update_failed: "error.update_failed",
   } satisfies Record<Exclude<NonNullable<Failure["code"]>, "">, Key>),

@@ -43,10 +43,13 @@ static void setAdaptiveTrayImage(const void *light, int lightLength, const void 
 import "C"
 
 import (
+	"strconv"
 	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"github.com/pantafive/gitika/i18n"
 )
 
 // A template image can only be one colour, and the tongue is pink; Wails has no handle on the menu bar's
@@ -59,4 +62,13 @@ func setTrayIcon(app *application.App, systemTray *application.SystemTray, icons
 			unsafe.Pointer(&icons.DarkTheme[0]), C.int(len(icons.DarkTheme)),
 		)
 	})
+}
+
+func setTrayCount(systemTray *application.SystemTray, _ TrayIcons, _ i18n.Language, needsYou int) {
+	label := ""
+	if needsYou > 0 {
+		label = strconv.Itoa(needsYou)
+	}
+	systemTray.SetLabel(label)
+	systemTray.SetTooltip("Gitika")
 }

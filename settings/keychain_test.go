@@ -1,6 +1,7 @@
 package settings_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -28,6 +29,14 @@ func TestKeychain_CredentialReturnsErrTokenMissingWhenAbsent(t *testing.T) {
 	_, err := settings.NewKeychain(testService).Credential("github:api.github.com:jane-doe")
 
 	require.ErrorIs(t, err, settings.ErrTokenMissing)
+}
+
+func TestKeychain_CredentialTellsThatThePersonKeptItLocked(t *testing.T) {
+	keyring.MockInitWithError(errors.New("failed to unlock correct collection '/org/freedesktop/secrets/collection/login'"))
+
+	_, err := settings.NewKeychain(testService).Credential("github:api.github.com:jane-doe")
+
+	require.ErrorIs(t, err, settings.ErrKeychainLocked)
 }
 
 func TestKeychain_CredentialRoundTrips(t *testing.T) {

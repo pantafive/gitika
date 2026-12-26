@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pantafive/gitika/settings"
+	"github.com/pantafive/gitika/testfile"
 )
 
 func TestWriteAtomically_WritesTheTargetOfALinkAndKeepsTheLink(t *testing.T) {
@@ -28,7 +29,7 @@ func TestWriteAtomically_WritesTheTargetOfALinkAndKeepsTheLink(t *testing.T) {
 	assert.JSONEq(t, `{"new": true}`, string(written))
 	info, err := os.Stat(target)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+	assert.Equal(t, testfile.Mode(0o644), info.Mode().Perm())
 }
 
 func TestWriteAtomically_CreatesTheMissingTargetOfARelativeLink(t *testing.T) {
@@ -47,7 +48,7 @@ func TestWriteAtomically_CreatesTheMissingTargetOfARelativeLink(t *testing.T) {
 	assert.Equal(t, "rules: []\n", string(written))
 	info, err = os.Stat(target)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	assert.Equal(t, testfile.Mode(0o600), info.Mode().Perm())
 }
 
 func TestWriteAtomically_KeepsAnExistingFilesPermissions(t *testing.T) {
@@ -58,5 +59,5 @@ func TestWriteAtomically_KeepsAnExistingFilesPermissions(t *testing.T) {
 
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o640), info.Mode().Perm())
+	assert.Equal(t, testfile.Mode(0o640), info.Mode().Perm())
 }

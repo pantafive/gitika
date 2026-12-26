@@ -7,11 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/pantafive/gitika/agentdelivery"
+	"github.com/pantafive/gitika/process"
 )
 
 const (
@@ -119,9 +120,16 @@ func (c *CLI) call(ctx context.Context, result any, group, command string, args 
 	return nil
 }
 
-// DefaultPaths are where Orca puts its command: the link it installs, and the app's own copy.
-func DefaultPaths() []string {
-	return []string{"/usr/local/bin/orca", "/Applications/Orca.app/Contents/Resources/bin/orca"}
+// DefaultPaths are where Orca puts its command on macOS and Linux: the link it installs, and the app's own copy. On
+// Windows everyone who uses the computer could create these folders.
+func DefaultPaths(goos string) []string {
+	if goos == "windows" {
+		return nil
+	}
+	return []string{
+		"/usr/local/bin/orca", "/Applications/Orca.app/Contents/Resources/bin/orca",
+		"/usr/bin/orca-ide", filepath.Join(os.Getenv("HOME"), ".local", "bin", "orca-ide"),
+	}
 }
 
 // ExecRunner runs the first orca command found at paths. The command gets no more of the environment than it needs:
@@ -133,7 +141,7 @@ func ExecRunner(paths ...string) CommandRunner {
 			if info, err := os.Stat(path); err != nil || info.IsDir() {
 				continue
 			}
-			cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // path is an install location of orca; no shell
+			cmd := process.Command(ctx, path, args...)
 			cmd.Dir = home
 			cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
 			return cmd.Output()

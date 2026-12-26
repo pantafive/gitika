@@ -7,11 +7,11 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/pantafive/gitika/codex"
+	"github.com/pantafive/gitika/process"
 	"github.com/pantafive/gitika/redact"
 )
 
@@ -40,7 +40,7 @@ const repositoryCommandTimeout = 20 * time.Second
 func runRepositoryCommand(ctx context.Context, directory string, arguments ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, repositoryCommandTimeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, arguments[0], arguments[1:]...) //nolint:gosec // fixed git, gh and glab arguments; no shell
+	command := process.Command(ctx, arguments[0], arguments[1:]...)
 	command.Dir = directory
 	if arguments[0] == "git" {
 		command.Env = append(command.Environ(), "LC_ALL=C")

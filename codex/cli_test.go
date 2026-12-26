@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -46,6 +49,36 @@ func TestQueuePassesEventTextAsOneArgumentWithoutRemote(t *testing.T) {
 	require.Len(t, runner.runs, 1)
 	assert.Equal(t, "/opt/homebrew/bin/codex", runner.runs[0].name)
 	assert.Equal(t, []string{"queue", "--thread", "019a-thread", "--message", message}, runner.runs[0].args)
+}
+
+// npm's codex.cmd would pass the text through cmd.exe, which runs what follows a quote and an ampersand.
+func TestQueueOnWindowsKeepsEventTextOutOfABatchFile(t *testing.T) {
+	appData := t.TempDir()
+	script := filepath.Join(appData, "npm", "node_modules", "@openai", "codex", "bin", "codex.js")
+	require.NoError(t, os.MkdirAll(filepath.Dir(script), 0o700))
+	for _, file := range []string{script, filepath.Join(appData, "npm", "codex.cmd")} {
+		require.NoError(t, os.WriteFile(file, nil, 0o600))
+	}
+	runner := &scriptedRunner{}
+	cli := NewCLI("windows", t.TempDir(), func(name string) string { return map[string]string{"APPDATA": appData}[name] }, runner.run, nil)
+	cli.lookPath = func(name string) (string, error) { return filepath.Join("nodejs", name+".exe"), nil }
+	message := `Gitika: 1 new event" & calc.exe & "`
+
+	require.NoError(t, cli.Queue(t.Context(), "019a-thread", message))
+
+	assert.Equal(t, []recordedRun{{
+		name: filepath.Join("nodejs", "node.exe"),
+		args: []string{script, "queue", "--thread", "019a-thread", "--message", message},
+	}}, runner.runs)
+}
+
+func TestStatusTellsACodexThatIsNotNpmsFromNoCodex(t *testing.T) {
+	batch := filepath.Join(t.TempDir(), "pnpm", "codex.cmd")
+	cli := NewCLI("windows", t.TempDir(), func(string) string { return "" }, (&scriptedRunner{}).run, nil)
+	cli.lookPath = func(string) (string, error) { return batch, nil }
+	setup := NewSetup(SetupOptions{CLI: cli, Home: t.TempDir(), GOOS: "windows", Logger: slog.New(slog.DiscardHandler), Executable: `C:\Gitika\gitika.exe`})
+
+	assert.Contains(t, setup.Status(t.Context()).Error, "cannot run the Codex at "+batch)
 }
 
 func TestQueueReportsCodexRefusal(t *testing.T) {
@@ -150,14 +183,4 @@ func TestHookTrustFailsWhenTheAppServerRefuses(t *testing.T) {
 	_, err := testCLI(&scriptedRunner{}, talk).HookTrust(t.Context())
 
 	require.ErrorContains(t, err, "not logged in")
-}
-
-func TestExecRunnerMasksSecretsInFailures(t *testing.T) {
-	run := ExecRunner(t.TempDir())
-	output, err := run(context.Background(), "/bin/sh", "-c",
-		`echo 'http_headers = { "Authorization" = "Bearer 0123456789abcdef" }'; exit 1`)
-	require.Error(t, err)
-	assert.Contains(t, string(output), "0123456789abcdef", "callers still read the program's own output")
-	assert.NotContains(t, err.Error(), "0123456789abcdef")
-	assert.Contains(t, err.Error(), `"Authorization" = "[redacted]"`)
 }

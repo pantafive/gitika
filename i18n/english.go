@@ -8,8 +8,12 @@ func englishPlural(n int) string {
 }
 
 var english = map[string]string{
+	"tray.open":          "Open",
+	"tray.count.one":     "Gitika: %d needs you",
+	"tray.count.other":   "Gitika: %d need you",
 	"tray.refresh":       "Refresh",
 	"tray.update":        "Update to %s",
+	"tray.update.manual": "Get Version %s",
 	"tray.update.active": "Updating to %s…",
 	"tray.update.failed": "Update to %s Failed, Try Again",
 	"tray.quit":          "Quit",
@@ -29,6 +33,7 @@ var english = map[string]string{
 	"error.rules_changed":                "rules.yaml changed on disk; your edit was not saved, the screen now shows the file",
 	"error.approval_cleanup_failed":      "approved, but its notifications stay",
 	"error.account_token_cleanup_failed": "account removed, but its token stays in the keychain",
+	"error.no_keychain":                  "no password store runs on this desktop, and Gitika keeps tokens nowhere else; install GNOME Keyring or KWallet, then try again",
 	"error.update_location":              "Gitika cannot replace itself where it is now; move it to the Applications folder or reinstall it",
 	"error.update_failed":                "the update was not installed; this version keeps working",
 

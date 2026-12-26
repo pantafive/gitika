@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { PreferencesPatch } from "../lib/api";
   import { languages, t } from "../lib/i18n";
+  import { isMac } from "../lib/platform";
   import { useStore } from "../lib/store.svelte";
   import HelpPopover from "../ui/HelpPopover.svelte";
   import SwitchRow from "../ui/SwitchRow.svelte";
@@ -106,7 +107,16 @@
         <span class="help-label">
           {t("settings.version")}
           <HelpPopover title={t("common.help", { subject: t("settings.version") })}>
-            <p>{t("settings.version.hint")} <code>brew upgrade --cask gitika</code></p>
+            <p>
+              {#if !store.state.installsUpdates}
+                {t("settings.version.hint.manual")}
+              {:else if isMac}
+                {t("settings.version.hint")}
+                {t("settings.version.hint.homebrew")} <code>brew upgrade --cask gitika</code>
+              {:else}
+                {t("settings.version.hint")}
+              {/if}
+            </p>
           </HelpPopover>
         </span>
         <span class="installed">
@@ -121,7 +131,9 @@
               disabled={update.isInstalling}
               onclick={() => store.installUpdate()}
             >
-              {#if update.isInstalling}
+              {#if !store.state.installsUpdates}
+                {t("settings.version.get", { version: update.version })}
+              {:else if update.isInstalling}
                 {t("settings.version.updating")}
               {:else if update.error}
                 {t("settings.version.retry")}
@@ -132,7 +144,7 @@
           {/if}
         </span>
       </li>
-      {#if store.state.version}
+      {#if store.state.version && store.state.installsUpdates}
         <li>
           <SwitchRow
             checked={preferences.updatesAutomatically ?? false}

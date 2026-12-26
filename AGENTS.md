@@ -2,9 +2,9 @@
 
 Gitika is a cross-platform tray app for GitHub and GitLab notifications with rich filtering. Go + Wails v3 backend, Svelte 5 + TypeScript frontend, UI follows the Apple Human Interface Guidelines.
 
-## Temporary platform scope
+## Systems
 
-Develop, build, package, and verify on macOS only during the current phase. CI and screenshot renders cover macOS.
+macOS; Windows 11, Ubuntu 24.04, Debian 13 and current Fedora on x64. Screenshot renders cover macOS.
 
 ## Public by default
 
@@ -32,6 +32,6 @@ Words a person reads go through a catalog: `t()` with `frontend/src/lib/locales/
 
 - Tool versions are pinned in `mise.toml`; tasks live in `Taskfile.yml` (`wails3 task <name>`).
 - `.pre-commit-config.yaml` is the whole lint setup: golangci-lint, Biome, svelte-check, gitleaks.
-- CI (`.github/workflows/ci.yml`) runs golangci-lint, Biome, svelte-check and the Go and frontend tests on macOS for pushes to `main` and pull requests. gitleaks runs only in the pre-commit hook, so install it before the first commit.
+- CI (`.github/workflows/ci.yml`) runs golangci-lint, Biome, svelte-check and the Go and frontend tests on macOS, and the Go tests on Windows and Linux, for pushes to `main` and pull requests. `e2e.yml` installs, uses, updates and removes the packages on real desktops: run it before a release. gitleaks runs only in the pre-commit hook, so install it before the first commit.
 - Commit messages: single line, imperative, lowercase; PR titles follow Conventional Commits.
 - `wails3 task render` renders every demo state in WKWebView and Chromium into `screenshots/<engine>/` (git-ignored), or `RENDER_DIR/<engine>/`. Check both before shipping UI changes.

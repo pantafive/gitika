@@ -40,14 +40,14 @@ func TestStatusOf(t *testing.T) {
 	installed := func(commands hookCommands, count int) gitikaHookInstallations {
 		hooks := gitikaHookInstallations{}
 		for _, event := range gitikaHookEvents {
-			hooks[event.name] = gitikaHookInstallation{Hook: event.required(commands(event.kind)), Count: count}
+			hooks[event.name] = gitikaHookInstallation{Hook: event.required(commands), Count: count}
 		}
 		return hooks
 	}
 	stopOnly := installed(ours, 1)
 	delete(stopOnly, "UserPromptSubmit")
 	wrongContract := installed(ours, 1)
-	wrongContract["Stop"] = gitikaHookInstallation{Hook: gitikaHook{Type: "command", Command: ours(stopHook)}, Count: 1}
+	wrongContract["Stop"] = gitikaHookInstallation{Hook: gitikaHook{Type: "command", Command: ours(stopHook).Command}, Count: 1}
 	cases := []struct {
 		name  string
 		facts facts
@@ -85,21 +85,6 @@ func (r *scriptedRunner) run(_ context.Context, name string, args ...string) ([]
 		return []byte(r.outputs[call]), errors.New("exit status 1")
 	}
 	return []byte(r.outputs[call]), nil
-}
-
-func TestCLI_FallsBackToTheLoginShellToFindClaude(t *testing.T) {
-	runner := &scriptedRunner{outputs: map[string]string{
-		"/bin/zsh -lc command -v claude": "/Users/jane-doe/.npm-global/bin/claude\n",
-	}}
-	cli := &CLI{candidates: []string{"/nonexistent/claude"}, isExecutable: func(string) bool { return false }, shell: "/bin/zsh", run: runner.run}
-
-	err := cli.Register(t.Context(), thisBuild)
-
-	require.NoError(t, err)
-	assert.Equal(t, []string{
-		"/bin/zsh -lc command -v claude",
-		"/Users/jane-doe/.npm-global/bin/claude --bare mcp add --scope user gitika -- " + thisBuild + " mcp",
-	}, runner.calls)
 }
 
 func TestNewCLI_LooksWhereEachSystemInstallsClaude(t *testing.T) {
@@ -142,19 +127,6 @@ func TestNewCLI_TakesAnyFileOnWindows(t *testing.T) {
 	require.NoError(t, cli.Register(t.Context(), thisBuild))
 
 	assert.Equal(t, []string{claude + " --bare mcp add --scope user gitika -- " + thisBuild + " mcp"}, runner.calls)
-}
-
-func TestCLI_FindsClaudeOnPath(t *testing.T) {
-	runner := &scriptedRunner{}
-	cli := &CLI{
-		isExecutable: func(string) bool { return false },
-		lookPath:     func(string) (string, error) { return "/usr/bin/claude", nil },
-		run:          runner.run,
-	}
-
-	require.NoError(t, cli.Register(t.Context(), thisBuild))
-
-	assert.Equal(t, []string{"/usr/bin/claude --bare mcp add --scope user gitika -- " + thisBuild + " mcp"}, runner.calls)
 }
 
 func TestCLI_ReportsMissingClaude(t *testing.T) {
