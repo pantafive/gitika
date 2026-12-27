@@ -4,6 +4,7 @@
   import { type Key, t } from "./lib/i18n";
   import { recoverRowFocus } from "./lib/rows";
   import { provideStore, type Store } from "./lib/store.svelte";
+  import { closeTopDialog } from "./lib/top-dialog";
   import { ago, since } from "./lib/vocabulary";
   import Events from "./screens/Events.svelte";
   import NeedsYou from "./screens/NeedsYou.svelte";
@@ -72,6 +73,7 @@
   }
 
   function shortcut(event: KeyboardEvent) {
+    closeTopDialog(event);
     recoverRowFocus(event);
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
       return;
