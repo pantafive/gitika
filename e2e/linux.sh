@@ -46,11 +46,20 @@ escapes() { # <what is open> <how many things, one over the other>
   "$app"
   sleep 2
 }
+by_the_bell() { # <x of the bell> <place> <place the first time>
+  local x=${2#* }
+  x=${x%,*}
+  [ "$2" = "$3" ] && [ "$x" -le "$1" ] && [ "$1" -le $((x + 460)) ]
+}
 # What a person does first: opens the window from the bell, touches nothing in it and presses Escape.
 bell_escapes() { # <where the bell is>
-  for time in first second; do
+  local place first=
+  for time in first second third; do
     xdotool mousemove "$@" click 1 sleep 2
     check "the bell opens the window, $time time" shown
+    place=$(xdotool search --onlyvisible --class gitika getwindowgeometry | grep -o 'Position: [0-9]*,[0-9]*')
+    first=${first:-$place}
+    check "the window is by the bell at $1,$2, $time time: $place" by_the_bell "$1" "$place" "$first"
     picture "bell-$time"
     xdotool key Escape
     check "escape hides the window the bell opened, $time time" hidden
@@ -130,6 +139,11 @@ if [ "$desktop" = XFCE ]; then # the bell in the default panel
   picture tray-menu
   xdotool key Escape sleep 1
   bell_escapes 1113 13
+  xfconf-query -c xfce4-panel -p /panels/panel-1/position -s 'p=8;x=0;y=0' # The panel at the bottom.
+  sleep 2
+  bell_escapes 1113 787
+  xfconf-query -c xfce4-panel -p /panels/panel-1/position -s 'p=6;x=0;y=0'
+  sleep 2
 else
   bell_escapes 1064 778
 fi

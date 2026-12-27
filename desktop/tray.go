@@ -69,10 +69,6 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 		go service.recheckNotificationAccess()
 		go service.recheckLaunchAtLogin()
 	})
-	// X11 window managers place a window as it appears and forget where Wails put it before.
-	popover.OnWindowEvent(events.Linux.WindowFocusIn, func(*application.WindowEvent) {
-		_ = systemTray.PositionWindow(popover, popoverOffset)
-	})
 	// Closing would destroy the webview; the popover lives as long as the app.
 	popover.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 		popover.Hide()
@@ -80,7 +76,7 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 	})
 
 	menu := app.NewMenu()
-	open := menu.Add("").OnClick(func(*application.Context) { systemTray.ShowWindow() })
+	open := menu.Add("").OnClick(func(*application.Context) { showPopover(systemTray, popover) })
 	// Some Linux panels show the menu on every click; a click on the menu bar of macOS always opens the popover.
 	open.SetHidden(runtime.GOOS == "darwin")
 	refresh := menu.Add("").OnClick(func(*application.Context) { service.Refresh() })
@@ -91,6 +87,15 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 	setTrayIcon(app, systemTray, icons)
 	systemTray.SetMenu(menu)
 	systemTray.AttachWindow(popover).WindowOffset(popoverOffset)
+	if runtime.GOOS == "linux" {
+		systemTray.OnClick(func() {
+			if popover.IsVisible() {
+				popover.Hide()
+			} else {
+				showPopover(systemTray, popover)
+			}
+		})
+	}
 
 	// macOS asks a running app to reopen when it is launched again or its banner is clicked, and Wails would then show
 	// every hidden window unfocused, where the popover never loses focus and so never hides; the tray opens it instead.
@@ -113,7 +118,15 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 }
 
 func (t *Tray) Open() {
-	t.systemTray.ShowWindow()
+	showPopover(t.systemTray, t.popover)
+}
+
+func showPopover(systemTray *application.SystemTray, popover *application.WebviewWindow) {
+	systemTray.ShowWindow()
+	if runtime.GOOS == "linux" {
+		// X11 window managers place a window whenever it appears, and only a move after that holds.
+		_ = systemTray.PositionWindow(popover, popoverOffset)
+	}
 }
 
 func (t *Tray) IsOpen() bool { return t.popover.IsVisible() }
