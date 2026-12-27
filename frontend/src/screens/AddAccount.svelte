@@ -331,7 +331,7 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--accent-text);
+    color: var(--accent);
     font: var(--type-callout);
   }
 

@@ -18,10 +18,10 @@
   --shadow-float: 0 0 0 0.5px rgb(0 0 0 / 0.14), 0 10px 30px rgb(0 0 0 / 0.18);
   --scrim: rgb(0 0 0 / 0.18);
 
-  /* The app's signature pink; the other shades keep white labels and small text at 4.5:1. */
+  /* The app's signature pink; the fill is deeper to keep white labels at 4.5:1. */
   --accent: #ff4f8b;
   --accent-fill: #d12a68;
-  --accent-text: #b8255b;
+  --accent-soft: #ffe3ec;
   --on-accent: #fff;
   --red: #ff3b30;
   --orange: #ff9500;
@@ -82,7 +82,7 @@
 
     --accent: #ff6b9d;
     --accent-fill: #db2d6e;
-    --accent-text: #ff9abc;
+    --accent-soft: #6b545f;
     --red: #ff453a;
     --orange: #ff9f0a;
     --green: #32d74b;

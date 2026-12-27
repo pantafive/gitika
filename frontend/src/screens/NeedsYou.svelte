@@ -580,7 +580,9 @@
   }
 
   .attention {
-    color: var(--accent-text);
+    color: var(--accent);
+    background: var(--accent-soft);
+    font-weight: 600;
   }
 
   .critical {

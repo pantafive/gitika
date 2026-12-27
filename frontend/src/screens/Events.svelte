@@ -246,7 +246,7 @@
 
   .rules-hint :global(svg) {
     flex: none;
-    color: var(--accent-text);
+    color: var(--accent);
   }
 
   .link {
@@ -256,7 +256,7 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--accent-text);
+    color: var(--accent);
     font: var(--type-secondary);
   }
 
@@ -387,7 +387,7 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--accent-text);
+    color: var(--accent);
     font: inherit;
   }
 

@@ -100,7 +100,7 @@
   }
 
   .help-trigger:hover {
-    color: var(--accent-text);
+    color: var(--accent);
   }
 
   dialog {

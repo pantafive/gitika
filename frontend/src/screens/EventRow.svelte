@@ -254,7 +254,7 @@
   }
 
   .tone-accent {
-    color: var(--accent-text);
+    color: var(--accent);
   }
 
   .tone-secondary {

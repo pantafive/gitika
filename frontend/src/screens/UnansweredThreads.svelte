@@ -88,7 +88,7 @@
     border: 0;
     border-radius: 5px;
     background: transparent;
-    color: var(--accent-text);
+    color: var(--accent);
     font: var(--type-caption);
   }
 
