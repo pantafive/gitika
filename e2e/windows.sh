@@ -38,6 +38,18 @@ escapes() { # <step of window.js> <things open, one over the other>
   check "escape after $1 hides the window" hidden
 }
 
+# What a person does first: opens the window from the bell, touches nothing in it and presses Escape.
+bell_escapes() {
+  for time in first second; do
+    click 805 744
+    sleep 2
+    check "the bell opens the window, $time time" shown
+    picture "bell-$time"
+    key '{ESC}'
+    check "escape hides the window the bell opened, $time time" hidden
+  done
+}
+
 failed=0
 python "$here/forge.py" 18081 >"$pictures/forge.log" 2>&1 &
 python "$here/models.py" 18080 &
@@ -56,6 +68,7 @@ picture account-added
 cmdkey /list | grep -i -A3 gitika
 taskkill /F /IM gitika.exe
 launch
+bell_escapes
 "$app"
 window restarted
 escapes nothing 0

@@ -46,6 +46,16 @@ escapes() { # <what is open> <how many things, one over the other>
   "$app"
   sleep 2
 }
+# What a person does first: opens the window from the bell, touches nothing in it and presses Escape.
+bell_escapes() { # <where the bell is>
+  for time in first second; do
+    xdotool mousemove "$@" click 1 sleep 2
+    check "the bell opens the window, $time time" shown
+    picture "bell-$time"
+    xdotool key Escape
+    check "escape hides the window the bell opened, $time time" hidden
+  done
+}
 failed=0
 launch() { "$app" >>"$pictures/app.log" 2>&1 & running=$!; sleep 5; }
 
@@ -60,6 +70,7 @@ GNOME)
   ;;
 *)
   export DISPLAY=:77 GDK_BACKEND=x11
+  [ "$desktop" = KDE ] && export KDE_FULL_SESSION=true KDE_SESSION_VERSION=5 # Else there is no tray.
   Xvfb :77 -screen 0 1280x800x24 >/dev/null 2>&1 &
   sleep 1
   dbus-update-activation-environment --all
@@ -69,7 +80,7 @@ GNOME)
     cp /etc/xdg/xfce4/panel/default.xml ~/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml
     (xfwm4 & xfdesktop & xfce4-panel & /usr/lib/x86_64-linux-gnu/xfce4/notifyd/xfce4-notifyd &) >"$pictures/desktop.log" 2>&1
     ;;
-  KDE) (kwin_x11 & /usr/lib/x86_64-linux-gnu/libexec/kactivitymanagerd & plasmashell &) >"$pictures/desktop.log" 2>&1 ;;
+  KDE) (kwin_x11 & kded5 & /usr/lib/x86_64-linux-gnu/libexec/kactivitymanagerd & plasmashell &) >"$pictures/desktop.log" 2>&1 ;;
   none) openbox >"$pictures/desktop.log" 2>&1 & ;;
   esac
   sleep 8
@@ -117,12 +128,13 @@ check "the token survives a restart" grep -q "GET /api/v3/notifications" "$pictu
 if [ "$desktop" = XFCE ]; then # the bell in the default panel
   xdotool mousemove 1113 13 click 3 sleep 1
   picture tray-menu
-  xdotool key Escape sleep 1 mousemove 1113 13 click 1
+  xdotool key Escape sleep 1
+  bell_escapes 1113 13
 else
-  "$app"
+  bell_escapes 1064 778
 fi
+"$app"
 sleep 2
-picture tray-click
 xdotool key ctrl+2 sleep 1
 picture after-restart
 escapes nothing 0
