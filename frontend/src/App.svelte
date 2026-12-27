@@ -2,6 +2,7 @@
   import { RefreshCw } from "@lucide/svelte";
   import { onMount, tick, untrack } from "svelte";
   import { answerEscape } from "./lib/escape";
+  import { releaseClickedFocus, rememberClickedFocus } from "./lib/focus";
   import { type Key, t } from "./lib/i18n";
   import { isMac } from "./lib/platform";
   import { recoverRowFocus } from "./lib/rows";
@@ -76,6 +77,7 @@
   function shortcut(event: KeyboardEvent) {
     answerEscape(event, () => void store.hide());
     recoverRowFocus(event);
+    releaseClickedFocus(event);
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
       return;
     }
@@ -95,7 +97,11 @@
   }
 </script>
 
-<svelte:window onkeydown={shortcut} onhashchange={() => (screen = screenFromHash())} />
+<svelte:window
+  onkeydown={shortcut}
+  onfocusin={rememberClickedFocus}
+  onhashchange={() => (screen = screenFromHash())}
+/>
 
 <div class="window">
   <header class="toolbar">
