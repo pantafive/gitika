@@ -19,6 +19,7 @@ import (
 	"github.com/pantafive/gitika/forge"
 
 	"github.com/pantafive/gitika/inbox"
+	"github.com/pantafive/gitika/photo"
 	"github.com/pantafive/gitika/redirect"
 	"github.com/pantafive/gitika/signin"
 )
@@ -96,6 +97,16 @@ func (c *Client) Viewer(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return user.Username, nil
+}
+
+func (c *Client) Photo(ctx context.Context) ([]byte, error) {
+	var user struct {
+		AvatarURL string `json:"avatar_url"`
+	}
+	if _, err := c.getJSON(ctx, "/user", nil, &user); err != nil {
+		return nil, err
+	}
+	return photo.Load(ctx, c.http, user.AvatarURL)
 }
 
 // Notifications lists the pending to-dos created since the checkpoint. GitLab has no date filter for to-dos and lists

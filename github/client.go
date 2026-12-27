@@ -19,6 +19,7 @@ import (
 	"github.com/pantafive/gitika/forge"
 
 	"github.com/pantafive/gitika/inbox"
+	"github.com/pantafive/gitika/photo"
 	"github.com/pantafive/gitika/redirect"
 )
 
@@ -101,6 +102,16 @@ func (c *Client) Viewer(ctx context.Context) (string, error) {
 		return "", errors.New("fetching github viewer: response has no login")
 	}
 	return viewer.Login, nil
+}
+
+func (c *Client) Photo(ctx context.Context) ([]byte, error) {
+	var viewer struct {
+		AvatarURL string `json:"avatar_url"`
+	}
+	if _, err := c.get(ctx, c.apiBase+"/user", &viewer); err != nil {
+		return nil, fmt.Errorf("fetching github viewer: %w", err)
+	}
+	return photo.Load(ctx, c.http, viewer.AvatarURL)
 }
 
 // Notifications lists read and unread threads updated since the checkpoint, newest first.

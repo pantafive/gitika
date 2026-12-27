@@ -130,10 +130,11 @@ func (s *Service) RemoveAccount(id forge.AccountID) error {
 		}
 		s.recompileFilter()
 	})
-	// The removed account's notifications, departures and skips leave the disk with it.
+	// The removed account's notifications, departures, skips and photo leave the disk with it.
 	s.saveStore()
 	s.saveDepartures()
 	s.saveSkips()
+	s.savePhotos()
 	if err := s.deps.Tokens.DeleteCredential(id); err != nil {
 		return errAccountTokenCleanupFailed.withCause(err)
 	}

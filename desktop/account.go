@@ -60,7 +60,10 @@ type connectedAccount struct {
 	syncedAt      time.Time
 	// lastRunSyncedAt is the last sync before the app started; zero for an account that never synced.
 	lastRunSyncedAt time.Time
-	cancel          context.CancelFunc
+	// photo is the profile photo as a small PNG, empty without one; photoDue is when to load it again.
+	photo    []byte
+	photoDue time.Time
+	cancel   context.CancelFunc
 	// isPollDue is set by a poll asked for while this account's last one still ran, which then polls again.
 	isPollDue bool
 }
@@ -212,6 +215,7 @@ func (a *connectedAccount) status(now time.Time) AccountStatus {
 	return AccountStatus{
 		Account:               a.account,
 		Address:               a.account.Address(),
+		Photo:                 a.photo,
 		Capabilities:          a.capabilities(),
 		Error:                 a.lasting(a.problem, a.syncedAt, now),
 		SyncedAt:              a.syncedAt,
@@ -236,7 +240,9 @@ func organizationAccessURL(account forge.Account, credential signin.Credential, 
 type AccountStatus struct {
 	Account forge.Account `json:"account"`
 	// Address is how rules name the account in when.account.
-	Address      string             `json:"address"`
+	Address string `json:"address"`
+	// Photo is the account's profile photo as a small PNG.
+	Photo        []byte             `json:"photo,omitempty"`
 	Capabilities forge.Capabilities `json:"capabilities"`
 	// Error, ConversationsError and WorkError are the failures that outlasted refreshGrace, and refused sign-ins.
 	Error                 *Failure  `json:"error,omitempty"`

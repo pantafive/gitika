@@ -71,7 +71,9 @@ type fakeProvider struct {
 	approved        []forge.PullRequest
 	refusal         error
 	afterApproval   func()
-	branches        []inbox.Branch
+	// photo nil is an account without a profile photo.
+	photo    func(ctx context.Context) ([]byte, error)
+	branches []inbox.Branch
 	// done are the notifications marked done, which marked lists among those marked read.
 	done []string
 }
@@ -89,6 +91,13 @@ func (p *fakeProvider) Capabilities() forge.Capabilities {
 }
 
 func (p *fakeProvider) Viewer(context.Context) (string, error) { return p.login, p.err }
+
+func (p *fakeProvider) Photo(ctx context.Context) ([]byte, error) {
+	if p.photo == nil {
+		return nil, nil
+	}
+	return p.photo(ctx)
+}
 
 // Notifications lists every published notification whatever the checkpoint, as an overlap would bring them again.
 func (p *fakeProvider) Notifications(ctx context.Context, checkpoint inbox.Checkpoint) ([]inbox.Notification, error) {
@@ -538,6 +547,8 @@ type harness struct {
 	skips *settings.StateFile[attention.Skip]
 	// syncs is the file of each account's last sync, read at start and written as polls go.
 	syncs *settings.StateFile[settings.SyncMark]
+	// photos is the file of the profile photos.
+	photos *settings.StateFile[desktop.Photo]
 	// matches is the file of the rule match counts.
 	matches   *settings.StateFile[rules.MatchCount]
 	home      string
@@ -615,6 +626,8 @@ type setup struct {
 	departuresPath string
 	// skipsPath shares the skips file between harnesses, as a restart does.
 	skipsPath string
+	// photosPath shares the photos file between harnesses, as a restart does.
+	photosPath string
 	// syncs, when set, are on disk before the service starts.
 	syncs []settings.SyncMark
 	// updates nil is a build that offers no update.
@@ -676,6 +689,7 @@ func newHarness(t *testing.T, given setup) *harness {
 	departuresPath := cmp.Or(given.departuresPath, filepath.Join(t.TempDir(), "departures.json"))
 	h.departures = settings.NewStateFile[desktop.Departure](departuresPath, "departures")
 	h.skips = settings.NewStateFile[attention.Skip](cmp.Or(given.skipsPath, filepath.Join(t.TempDir(), "skips.json")), "skipped cards")
+	h.photos = settings.NewStateFile[desktop.Photo](cmp.Or(given.photosPath, filepath.Join(t.TempDir(), "photos.json")), "profile photos")
 	h.syncs = settings.NewSyncFile(filepath.Join(t.TempDir(), "syncs.json"))
 	h.matches = settings.NewMatchFile(filepath.Join(t.TempDir(), "rule-matches.json"))
 	if given.syncs != nil {
@@ -718,6 +732,7 @@ func newHarness(t *testing.T, given setup) *harness {
 		Departures:    h.departures,
 		Skips:         h.skips,
 		Syncs:         h.syncs,
+		Photos:        h.photos,
 		Matches:       h.matches,
 		Autostart:     &fakeAutostart{refused: given.refusesLoginItem},
 		Tokens:        h.tokens,

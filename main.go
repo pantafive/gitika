@@ -206,6 +206,7 @@ func main() {
 		Departures:    settings.NewStateFile[desktop.Departure](filepath.Join(configDirectory, appDirectory, "departures.json"), "departures"),
 		Skips:         settings.NewStateFile[attention.Skip](filepath.Join(configDirectory, appDirectory, "skips.json"), "skipped cards"),
 		Syncs:         settings.NewSyncFile(filepath.Join(configDirectory, appDirectory, "syncs.json")),
+		Photos:        settings.NewStateFile[desktop.Photo](filepath.Join(configDirectory, appDirectory, "photos.json"), "profile photos"),
 		Matches:       settings.NewMatchFile(filepath.Join(configDirectory, appDirectory, "rule-matches.json")),
 		Autostart:     app.Autostart,
 		Tokens:        settings.NewKeychain(keychainService),

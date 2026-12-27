@@ -43,4 +43,6 @@ type Connection interface {
 	Capabilities() Capabilities
 	// Viewer is the login the credential belongs to.
 	Viewer(ctx context.Context) (string, error)
+	// Photo is the account's profile photo as a small PNG, empty for an account without one.
+	Photo(ctx context.Context) ([]byte, error)
 }

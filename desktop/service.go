@@ -91,6 +91,8 @@ type Dependencies struct {
 	Skips StateStore[attention.Skip]
 	// Syncs holds each account's last sync, which a rule's mark read starts from after a restart.
 	Syncs StateStore[settings.SyncMark]
+	// Photos holds the accounts' profile photos, so they show at once after a restart, without the network too.
+	Photos StateStore[Photo]
 	// Matches holds how many events each rule decided in the last week; without it they last until quit.
 	Matches   StateStore[rules.MatchCount]
 	Autostart Autostart
@@ -166,6 +168,8 @@ type Service struct {
 	savedDepartures []Departure
 	// Serialises saves of the skipped cards, which polls and removing an account make apart from writes.
 	skipSaves sync.Mutex
+	// Serialises saves of the profile photos.
+	photoSaves sync.Mutex
 	// Serialises saves of the sync times, which polls make; savedSyncs is what the file holds.
 	syncSaves  sync.Mutex
 	savedSyncs map[forge.AccountID]time.Time
@@ -245,6 +249,10 @@ func (s *Service) ServiceStartup(ctx context.Context, _ application.ServiceOptio
 	if syncsErr != nil {
 		s.deps.Logger.Warn("last sync times forgotten", "error", syncsErr)
 	}
+	photos, photosErr := s.deps.Photos.Load()
+	if photosErr != nil {
+		s.deps.Logger.Warn("profile photos forgotten", "error", photosErr)
+	}
 	s.savedStores = map[forge.AccountID]uint64{}
 	s.savedDepartures = departures
 	s.savedSyncs = map[forge.AccountID]time.Time{}
@@ -260,6 +268,11 @@ func (s *Service) ServiceStartup(ctx context.Context, _ application.ServiceOptio
 		added.notifications.Restore(stored, s.deps.Now())
 		added.departures = restoreDepartures(departures, account.ID)
 		s.savedStores[account.ID] = added.notifications.Version()
+		for _, photo := range photos {
+			if photo.Account == account.ID {
+				added.photo = photo.PNG
+			}
+		}
 		added.lastRunSyncedAt = s.savedSyncs[account.ID]
 		connected = append(connected, added)
 	}

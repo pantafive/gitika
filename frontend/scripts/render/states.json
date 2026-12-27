@@ -2,5 +2,6 @@
   { "name": "needs-you", "hash": "work" },
   { "name": "events", "hash": "events" },
   { "name": "rules", "hash": "rules" },
-  { "name": "settings", "hash": "settings" }
+  { "name": "settings", "hash": "settings" },
+  { "name": "accounts", "hash": "settings", "scenarios": ["photos"] }
 ]
