@@ -246,7 +246,7 @@
 
   .rules-hint :global(svg) {
     flex: none;
-    color: var(--orange);
+    color: var(--accent-text);
   }
 
   .link {
