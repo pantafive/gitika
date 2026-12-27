@@ -45,7 +45,6 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 		DisableResize:    true,
 		AlwaysOnTop:      true,
 		HideOnFocusLost:  true,
-		HideOnEscape:     true,
 		URL:              "/",
 		BackgroundType:   application.BackgroundTypeTranslucent,
 		BackgroundColour: application.NewRGBA(0, 0, 0, 0),

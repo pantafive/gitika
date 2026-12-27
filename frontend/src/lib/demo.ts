@@ -787,6 +787,8 @@ export class DemoBackend implements Backend {
     this.changed();
   }
 
+  async hide(): Promise<void> {}
+
   async quit(): Promise<void> {
     window.close();
   }

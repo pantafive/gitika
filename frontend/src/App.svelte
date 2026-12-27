@@ -1,11 +1,11 @@
 <script lang="ts">
   import { RefreshCw } from "@lucide/svelte";
   import { onMount, tick, untrack } from "svelte";
+  import { answerEscape } from "./lib/escape";
   import { type Key, t } from "./lib/i18n";
   import { isMac } from "./lib/platform";
   import { recoverRowFocus } from "./lib/rows";
   import { provideStore, type Store } from "./lib/store.svelte";
-  import { closeTopDialog } from "./lib/top-dialog";
   import { ago, since } from "./lib/vocabulary";
   import Events from "./screens/Events.svelte";
   import NeedsYou from "./screens/NeedsYou.svelte";
@@ -74,7 +74,7 @@
   }
 
   function shortcut(event: KeyboardEvent) {
-    closeTopDialog(event);
+    answerEscape(event, () => void store.hide());
     recoverRowFocus(event);
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
       return;

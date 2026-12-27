@@ -31,6 +31,21 @@ check() { # <what> <command>: waits up to 30 s for the command to succeed
   done
   echo "FAILED: $what"; failed=1
 }
+shown() { xdotool search --onlyvisible --class gitika; }
+hidden() { ! shown; }
+# Escape closes what is open and keeps the window, and the last one hides it: a window that hides or keeps the thing open
+# fails one of them.
+escapes() { # <what is open> <how many things, one over the other>
+  picture "escape-${1// /-}"
+  for _ in $(seq "$2"); do
+    xdotool key Escape sleep 1
+    if shown >/dev/null; then echo "ok: escape with $1 open keeps the window"; else echo "FAILED: escape with $1 open keeps the window"; failed=1; fi
+  done
+  xdotool key Escape
+  check "escape after $1 hides the window" hidden
+  "$app"
+  sleep 2
+}
 failed=0
 launch() { "$app" >>"$pictures/app.log" 2>&1 & running=$!; sleep 5; }
 
@@ -110,6 +125,22 @@ sleep 2
 picture tray-click
 xdotool key ctrl+2 sleep 1
 picture after-restart
+escapes nothing 0
+click 420 192 # More on the first row
+escapes "the menu of a row" 1
+click 436 26
+escapes "quick links" 1
+click 80 145 # All repositories
+escapes "a select" 1
+xdotool key ctrl+3 sleep 1
+click 400 82 # New rule
+escapes "the rule editor" 1
+click 400 82
+click 108 200 # Applies to
+escapes "help over the rule editor" 2
+xdotool key ctrl+4 sleep 1
+click 114 82
+escapes help 1
 xdotool key ctrl+4 sleep 1
 click 374 246 # Connect Claude Code
 check "Claude Code has the hooks" grep -q gitika ~/.claude/settings.json

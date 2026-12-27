@@ -386,6 +386,10 @@ export class Store {
     await this.#backend.openNotificationSettings();
   }
 
+  async hide(): Promise<void> {
+    await this.#backend.hide();
+  }
+
   async quit(): Promise<void> {
     await this.#backend.quit();
   }

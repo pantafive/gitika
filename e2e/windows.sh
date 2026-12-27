@@ -16,6 +16,28 @@ picture() { powershell -NoProfile -File "$(cygpath -m "$here/screen.ps1")" "$(cy
 launch() { "$app" >>"$pictures/app.log" 2>&1 & sleep 8; }
 window() { node "$here/window.js" 9222 "$1" "$(cygpath -m "$pictures")" "$forge" || failed=1; }
 
+check() { local what=$1; shift; if "$@"; then echo "ok: $what"; else echo "FAILED: $what"; failed=1; fi; }
+# The keys come from the system: those of the debugging port reach the page past the window, which may take them first.
+click() { powershell -NoProfile -File "$(cygpath -m "$here/click.ps1")" "$1" "$2"; }
+key() { powershell -NoProfile -Command "(New-Object -ComObject WScript.Shell).SendKeys('$1')"; sleep 1; }
+shown() { powershell -NoProfile -Command 'exit [int]((Get-Process gitika).MainWindowHandle -eq 0)'; }
+hidden() { ! shown; }
+# Escape closes what is open and keeps the window, and the last one hides it: a window that hides or keeps the thing open
+# fails one of them.
+escapes() { # <step of window.js> <things open, one over the other>
+  "$app"
+  sleep 3
+  click 880 122 # The empty part of the toolbar: only a click gives a window the keyboard here.
+  window "$1"
+  picture "escape-$1"
+  for _ in $(seq "$2"); do
+    key '{ESC}'
+    check "escape with $1 open keeps the window" shown
+  done
+  key '{ESC}'
+  check "escape after $1 hides the window" hidden
+}
+
 failed=0
 python "$here/forge.py" 18081 >"$pictures/forge.log" 2>&1 &
 python "$here/models.py" 18080 &
@@ -36,6 +58,13 @@ taskkill /F /IM gitika.exe
 launch
 "$app"
 window restarted
+escapes nothing 0
+escapes row-menu 1
+escapes quick-links 1
+escapes rule-editor 1
+escapes help-over-rule-editor 2
+escapes help 1
+"$app"
 window connect
 reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' | grep -i gitika || failed=1
 picture agents-connected
@@ -52,7 +81,6 @@ sleep 4
 picture notification-centre
 python "$here/codex.py" 18081 "$(cygpath -m "$pictures")/codex.jsonl" node "$(cygpath -m "$(npm root -g)")/@openai/codex/bin/codex.js" || failed=1
 
-check() { local what=$1; shift; if "$@"; then echo "ok: $what"; else echo "FAILED: $what"; failed=1; fi; }
 sleep 600 | "$app" mcp >/dev/null & # An agent keeps the program open while it is replaced.
 "$app"
 window update

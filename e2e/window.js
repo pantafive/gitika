@@ -49,6 +49,32 @@ const steps = {
     await page.getByText("jane-doe").first().waitFor();
     await picture("window-after-restart");
   },
+  async nothing() {},
+  async "row-menu"() {
+    await tab("Events");
+    await page.locator(".row").first().hover();
+    await page.getByRole("button", { name: "More actions" }).first().click();
+    await page.getByRole("menu").waitFor();
+  },
+  async "quick-links"() {
+    await page.locator(".quick-links").click();
+    await page.getByRole("menu").waitFor();
+  },
+  async "rule-editor"() {
+    await tab("Rules");
+    await page.getByRole("button", { name: "New rule" }).click();
+    await page.locator("dialog[open]").waitFor();
+  },
+  async "help-over-rule-editor"() {
+    await steps["rule-editor"]();
+    await page.locator("dialog[open] .help-trigger").first().click();
+    await page.locator("dialog[open]").nth(1).waitFor();
+  },
+  async help() {
+    await tab("Settings");
+    await page.locator(".help-trigger").first().click();
+    await page.locator("dialog[open]").waitFor();
+  },
   // The app starts again as the next version, which ends this connection.
   async update() {
     await tab("Settings");
