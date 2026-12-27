@@ -251,7 +251,7 @@
   .link {
     padding: 0;
     border: 0;
-    color: var(--accent);
+    color: var(--accent-text);
     background: none;
     font: var(--type-secondary);
     cursor: pointer;
