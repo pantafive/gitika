@@ -19,7 +19,8 @@ const (
 	photoSide = 64
 	// GitHub scales photos to 460 pixels and GitLab takes files up to 200 KiB; anything far larger is no photo.
 	maxBytes = 1 << 20
-	maxSide  = 4096
+	// Decoding heeds no deadline, and a small file of many scans takes time for each of its pixels.
+	maxSide = 1024
 )
 
 // Load reads the photo at an address a forge named and returns the middle of it as a PNG of at most 64 pixels; no

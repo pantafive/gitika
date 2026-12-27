@@ -87,13 +87,22 @@ func TestLoad_KeepsASmallerPictureItsSize(t *testing.T) {
 	assert.Equal(t, 20, size.Width)
 }
 
+func TestLoad_TakesTheLargestPicture(t *testing.T) {
+	server := serve(t, http.StatusOK, encoded(t, png.Encode, image.NewGray(image.Rect(0, 0, 1024, 1024))))
+
+	data, err := photo.Load(t.Context(), server.Client(), server.URL)
+
+	require.NoError(t, err)
+	assert.NotEmpty(t, data)
+}
+
 func TestLoad_RefusesWhatIsNoPhoto(t *testing.T) {
 	bodies := map[string][]byte{
 		"a sign-in page":               []byte("<!doctype html><title>Sign in</title>"),
 		"a vector image":               []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`),
 		"a cut image":                  encoded(t, png.Encode, drawn(100, 100))[:60],
 		"an answer too large":          append(encoded(t, png.Encode, drawn(100, 100)), make([]byte, 2<<20)...),
-		"a small file of a huge image": encoded(t, png.Encode, image.NewGray(image.Rect(0, 0, 5000, 10))),
+		"a small file of a huge image": encoded(t, png.Encode, image.NewGray(image.Rect(0, 0, 1025, 10))),
 		"nothing":                      nil,
 	}
 	for name, body := range bodies {

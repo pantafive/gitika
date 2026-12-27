@@ -66,7 +66,7 @@ func TestPhotos_OneLoadedBeforeIsThereAtAnOfflineStart(t *testing.T) {
 	assert.Equal(t, "portrait", string(h.service.State().Accounts[0].Photo))
 }
 
-func TestPhotos_AreAskedForEverySixHoursAlsoAfterAFailure(t *testing.T) {
+func TestPhotos_AreAskedForEverySixHoursAndAnHourAfterAFailure(t *testing.T) {
 	photo, failure := []byte(nil), errors.New("a sign-in page")
 	provider, asked := photographed(func() ([]byte, error) { return photo, failure })
 	h := startWithPhoto(t, "", provider)
@@ -75,22 +75,23 @@ func TestPhotos_AreAskedForEverySixHoursAlsoAfterAFailure(t *testing.T) {
 	assert.Nil(t, state.Accounts[0].Error, "a failed photo is no failure of the account")
 	assert.Zero(t, state.NeedsYou)
 
-	h.clock.advance(6*time.Hour - time.Minute)
-	pollAgain(t, h, provider)
-	assert.Empty(t, asked)
-
 	for _, next := range []struct {
+		wait    time.Duration
 		photo   []byte
 		failure error
 		shown   string
 	}{
-		{photo: []byte("portrait"), shown: "portrait"},
-		{photo: []byte("new portrait"), shown: "new portrait"},
-		{failure: errors.New("no network"), shown: "new portrait"},
-		{shown: ""},
+		{wait: time.Hour, photo: []byte("portrait"), shown: "portrait"},
+		{wait: 6 * time.Hour, photo: []byte("new portrait"), shown: "new portrait"},
+		{wait: 6 * time.Hour, failure: errors.New("no network"), shown: "new portrait"},
+		{wait: time.Hour, shown: ""},
 	} {
+		h.clock.advance(next.wait - time.Minute)
+		pollAgain(t, h, provider)
+		assert.Empty(t, asked)
+
 		photo, failure = next.photo, next.failure
-		h.clock.advance(6 * time.Hour)
+		h.clock.advance(time.Minute)
 		pollAgain(t, h, provider)
 		<-asked
 		h.awaitState(t, hasPhoto(next.shown))
