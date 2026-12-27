@@ -4,9 +4,10 @@ import { closeTopDialog } from "../src/lib/top-dialog.ts";
 
 let open: string[];
 
-function press(options: { keyCode?: number; defaultPrevented?: boolean } = {}) {
+function press(options: { keyCode?: number; defaultPrevented?: boolean; repeat?: boolean } = {}) {
   const event = {
     keyCode: 27,
+    repeat: false,
     defaultPrevented: false,
     preventDefault: () => (event.defaultPrevented = true),
     ...options,
@@ -55,4 +56,12 @@ test("escape that an input method took to drop its composition closes no dialog"
   open = ["rule editor"];
   assert.equal(press({ keyCode: 229 }), false);
   assert.deepEqual(open, ["rule editor"]);
+});
+
+test("escape that is held closes nothing more and does not reach the window", () => {
+  open = ["rule editor"];
+  assert.equal(press({ repeat: true }), true);
+  assert.deepEqual(open, ["rule editor"]);
+  open = [];
+  assert.equal(press({ repeat: true }), true);
 });
