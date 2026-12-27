@@ -15,6 +15,8 @@ export function answerEscape(event: KeyboardEvent, hideWindow: () => void) {
   const dialog = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1);
   if (dialog) {
     event.preventDefault(); // The browser would close one more.
+  } else if (event.metaKey || event.ctrlKey || event.altKey) {
+    return;
   } else if ((event.target as Element | null)?.matches("[type=search]")) {
     return; // The browser clears the field.
   }

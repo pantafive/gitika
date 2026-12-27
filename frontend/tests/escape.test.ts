@@ -10,6 +10,9 @@ function press(
     keyCode?: number;
     defaultPrevented?: boolean;
     repeat?: boolean;
+    metaKey?: boolean;
+    ctrlKey?: boolean;
+    altKey?: boolean;
     inSearch?: boolean;
   } = {},
 ) {
@@ -61,6 +64,13 @@ test("escape with nothing open hides the window", () => {
 
 test("escape in the search field is left to the browser, which clears it", () => {
   assert.equal(press({ inSearch: true }), false);
+  assert.equal(isWindowHidden, false);
+});
+
+test("escape with command, control or option does not hide the window", () => {
+  press({ metaKey: true });
+  press({ ctrlKey: true });
+  press({ altKey: true });
   assert.equal(isWindowHidden, false);
 });
 
