@@ -128,6 +128,7 @@ func (s *Service) fetch(job fetchJob) {
 	s.saveStore()
 	s.saveSyncs(syncSaveInterval)
 	s.saveMatches(matchSaveInterval)
+	s.refreshPhoto(job.target, provider)
 	// The conversations are read alongside the marks and the clearing, so neither waits out the other's requests
 	// on the poll's deadline. Clearing comes before banners, so news that arrived already outdated raises none.
 	// Only a rule's mark read writes to the forge here.

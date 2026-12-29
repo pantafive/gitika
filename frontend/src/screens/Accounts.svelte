@@ -61,7 +61,7 @@
       {#each store.state.accounts as status (status.account.id)}
         {@const account = status.account}
         <li class="account">
-          <ForgeBadge forge={account.forge} size={32} />
+          <ForgeBadge forge={account.forge} size={32} photo={status.photo ?? ""} />
           <div class="text">
             <span class="login">{account.login}</span>
             <span class="host">{host(account)}</span>
