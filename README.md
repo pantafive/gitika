@@ -2,7 +2,7 @@
 [![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-pantafive-gitika-caa7b604/badge.svg)](https://www.tensorblock.co/mcp/servers/github-pantafive-gitika-caa7b604)
 
 
-A menu bar app that turns GitHub and GitLab notifications into a short list of things that need you. Banners follow that list: something entering it notifies once, and leaving it is quiet. Rules hide CI chatter and bot noise in the event stream; "your turn" cards show the pull requests where someone is waiting for your answer. Several accounts at once, including GitHub Enterprise and self-hosted GitLab.
+A tray app that turns GitHub and GitLab notifications into a short list of things that need you. Banners follow that list: something entering it notifies once, and leaving it is quiet. Rules hide CI chatter and bot noise in the event stream; "your turn" cards show the pull requests where someone is waiting for your answer. Several accounts at once, including GitHub Enterprise and self-hosted GitLab.
 
 Status: early. More at [gitika.app](https://gitika.app).
 
@@ -21,9 +21,21 @@ Status: early. More at [gitika.app](https://gitika.app).
   </picture>
 </p>
 
-```sh
-brew install --cask pantafive/tap/gitika
-```
+## Installation
+
+- **macOS 13.3 or later**: `brew install --cask pantafive/tap/gitika`, or open [Gitika.dmg](https://github.com/pantafive/gitika/releases/latest/download/Gitika.dmg).
+- **Windows 11**: open [Gitika-Setup.exe](https://github.com/pantafive/gitika/releases/latest/download/Gitika-Setup.exe). It installs for your account and needs no administrator rights. The file has no Windows certificate yet, so Windows shows "Windows protected your PC": press **More info**, then **Run anyway**. Where Smart App Control is on, Windows does not run it. Windows may keep the tray icon behind the arrow next to the clock; drag it out to see the count.
+- **Ubuntu 24.04 or later, Debian 13 or later**: download the `.deb` file from the [latest release](https://github.com/pantafive/gitika/releases/latest) and run `sudo apt install ./gitika_*_amd64.deb` in its folder.
+- **Fedora, current version**: download the `.rpm` file from the [latest release](https://github.com/pantafive/gitika/releases/latest) and run `sudo dnf install ./gitika-*.x86_64.rpm` in its folder.
+
+Requirements and limits:
+
+- Windows and Linux need an x64 processor.
+- On Linux, tokens need a password store, GNOME Keyring or KWallet. While it is locked, Needs you has a line with **Unlock**.
+- GNOME shows tray icons only with the AppIndicator extension, which Ubuntu turns on. On a desktop without tray icons Gitika opens its window at the start; open Gitika again to bring the window back.
+- On Linux under X11, with the panel on a second screen or at 200 % scale, the window may open away from the bell.
+- On Windows, agents that run inside WSL do not reach Gitika, and Gitika does not start an idle Orca chat again.
+- The `glab` package of Ubuntu 24.04 is too old to find the merge request of the current branch; install a newer one from GitLab.
 
 ## Features
 
@@ -36,11 +48,11 @@ The window has four tabs: **Needs you**, **Events**, **Rules** and **Settings**.
 - CI status on open pull requests, and CI notifications that open the failed run itself.
 - Nothing to mark read or done, and your forge inbox stays yours: Gitika notes in Events why a notification is outdated and writes to GitHub or GitLab only when you act or a rule you set marks read. Approving a pull request also marks its notifications done.
 - Coding agents can watch the pull request and issues they work on, and manage the rules on request.
-- Sign in through the browser, reuse the GitHub CLI's login, or paste a token. Tokens live in the system keychain.
+- Sign in through the browser, reuse the GitHub CLI's login, or paste a token. Tokens live in the password store of the system.
 
 ## Rules
 
-Rules live in `~/.config/gitika/rules.yaml` (`$XDG_CONFIG_HOME/gitika` when set), with a JSON schema beside it for editor completion. The Rules tab, agents and your editor all write the same file; comments and formatting survive edits from the app, and a file that does not parse is never overwritten.
+Rules live in `~/.config/gitika/rules.yaml` (`$XDG_CONFIG_HOME/gitika` when set) or `%APPDATA%\gitika\rules.yaml`, with a JSON schema beside it for editor completion. The Rules tab, agents and your editor all write the same file; comments and formatting survive edits from the app, and a file that does not parse is never overwritten.
 
 ```yaml
 version: 2
@@ -102,33 +114,35 @@ Settings → **AI agents** → **Codex** → **Connect** registers the same MCP 
 
 ## Updating
 
-Shortly after it starts and then once a day, Gitika asks GitHub for the latest release of this repository, without your token. When there is a newer one, the menu of the tray icon (right-click it) and Settings → **General** → **Version** offer **Update to X.Y.Z**. Nothing is installed until you press it, unless you turn on **Update automatically** next to it. Gitika then downloads the version, checks that it is signed by the same developer, replaces itself where it stands and starts again. Watches of agent sessions and events they have not received yet survive the restart. If the update fails, the installed version keeps working, and Settings says so with **Retry**; the bug button in the toolbar has the reason.
+Shortly after it starts and then once a day, Gitika asks GitHub for the latest release of this repository, without your token. When there is a newer one, the menu of the tray icon (right-click it) and Settings → **General** → **Version** offer **Update to X.Y.Z**. Nothing is installed until you press it, unless you turn on **Update automatically** next to it. Gitika then downloads the version, checks its signature, replaces itself where it stands and starts again. Watches of agent sessions and events they have not received yet survive the restart. If the update fails, the installed version keeps working, and Settings says so with **Retry**; the bug button in the toolbar has the reason.
 
-With **Update automatically** on, a new version installs by itself, with the same checks, once the window has been closed for a minute and no sign-in is running; Gitika comes back in the menu bar without opening its window. A download that fails on the way is tried again with the next daily check. A version that cannot be installed is shown like a failed press and is not tried again by itself.
+With **Update automatically** on, a new version installs by itself, with the same checks, once the window has been closed for a minute and no sign-in is running; Gitika comes back without opening its window. A download that fails on the way is tried again with the next daily check. A version that cannot be installed is shown like a failed press and is not tried again by itself.
 
-A build from source offers no updates. Homebrew can update Gitika too:
+A build from source offers no updates. Two installations update in their own way:
 
-```sh
-brew upgrade --cask gitika
-```
+- **Homebrew** can update Gitika too: `brew upgrade --cask gitika`.
+- **Ubuntu, Debian and Fedora**: Gitika opens the release page instead of installing. Install the new package with the same command as the first one; the running app starts again as the new version once its window is closed.
 
 When an update changes the agent hooks, Settings → **AI agents** offers **Update**; Codex then asks you to approve its hooks again with `/hooks`.
 
 ## Uninstalling
 
-1. Settings → **AI agents**: press **Disconnect** for Claude Code and Codex. This removes the MCP server and the hooks from their settings.
-2. Settings → **Accounts**: remove each account. This deletes its token from the keychain (service `gitika`).
-3. Remove the app:
+First remove each account in Settings → **Accounts**, which deletes its token from the password store (service `gitika`). Then remove the app:
 
-```sh
-brew uninstall --cask gitika
-```
+- **macOS**: press **Disconnect** for Claude Code and Codex in Settings → **AI agents**, which removes the MCP server and the hooks from their settings, then run `brew uninstall --cask gitika` or delete the app. If the app was deleted without disconnecting, its hooks do nothing.
+- **Windows**: remove Gitika under **Installed apps** in the system settings. This disconnects Claude Code and Codex too.
+- **Ubuntu, Debian**: `sudo apt remove gitika`. This disconnects Claude Code and Codex too.
+- **Fedora**: `sudo dnf remove gitika`. This disconnects Claude Code and Codex too.
 
-`~/.config/gitika` keeps your rules, and `~/Library/Application Support/gitika` the settings and event history; delete them if you do not plan to come back. If the app was deleted without the first step, its hooks do nothing.
+Your rules, settings and event history stay; delete these folders if you do not plan to come back:
+
+- **macOS**: `~/.config/gitika` and `~/Library/Application Support/gitika`.
+- **Windows**: `%APPDATA%\gitika`.
+- **Linux**: `~/.config/gitika`.
 
 ## Development
 
-Gitika is developed and built on macOS. The Xcode Command Line Tools are enough; Xcode 26 on macOS 26 adds the layered app icon, and without it the bundle uses `icons.icns`.
+Gitika is developed on macOS; `build/release.sh` builds the packages for Windows and Linux on Ubuntu, in a clean checkout. The Xcode Command Line Tools are enough; Xcode 26 on macOS 26 adds the layered app icon, and without it the bundle uses `icons.icns`.
 
 Tool versions are pinned in `mise.toml`; local development and CI run through `mise exec` so child processes use the same tools. Tasks live in `Taskfile.yml`.
 
