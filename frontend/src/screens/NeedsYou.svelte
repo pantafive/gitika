@@ -580,7 +580,8 @@
   }
 
   .attention {
-    color: var(--orange);
+    color: var(--accent-text);
+    background: var(--accent-faint);
   }
 
   .critical {

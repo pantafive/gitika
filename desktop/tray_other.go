@@ -33,3 +33,5 @@ func setTrayCount(systemTray *application.SystemTray, icons TrayIcons, language 
 	systemTray.SetTooltip(tooltip)
 	setIcons(systemTray, icons, func(icon []byte) []byte { return withCount(icon, needsYou) })
 }
+
+func focusPage(*application.WebviewWindow) {}

@@ -10,13 +10,15 @@
   let trigger: HTMLButtonElement | undefined = $state();
   let dialog: HTMLDialogElement | undefined = $state();
   let isOpen = $state(false);
+  let isFromKeyboard = false;
   let top = $state(0);
   let right = $state(0);
   let expanded: Record<number, boolean> = $state({});
   let copied = $state<number | "all" | undefined>();
 
-  function open() {
+  function open(event: MouseEvent) {
     if (!trigger || !dialog) return;
+    isFromKeyboard = event.detail === 0;
     const box = trigger.getBoundingClientRect();
     top = box.bottom + 6;
     right = Math.max(12, window.innerWidth - box.right);
@@ -28,7 +30,7 @@
   function closed() {
     isOpen = false;
     store.seeProblems();
-    trigger?.focus();
+    trigger?.focus({ focusVisible: isFromKeyboard });
   }
 
   function outside(event: PointerEvent) {

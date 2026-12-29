@@ -244,7 +244,7 @@
 <style>
   .warning {
     margin: 0 14px 8px;
-    color: var(--orange);
+    color: var(--accent-text);
     font: var(--type-secondary);
   }
 

@@ -8,6 +8,7 @@
   let trigger: HTMLButtonElement;
   let dialog: HTMLDialogElement;
   let isOpen = $state(false);
+  let isFromKeyboard = false;
   let top = $state(0);
   let left = $state(0);
 
@@ -29,7 +30,8 @@
     );
   }
 
-  function open() {
+  function open(event: MouseEvent) {
+    isFromKeyboard = event.detail === 0;
     isOpen = true;
     dialog.showModal();
     position();
@@ -37,7 +39,7 @@
 
   function closed() {
     isOpen = false;
-    trigger.focus();
+    trigger.focus({ focusVisible: isFromKeyboard });
   }
 
   function outside(event: PointerEvent) {

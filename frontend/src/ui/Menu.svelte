@@ -55,7 +55,7 @@
 
   function close() {
     onclose();
-    anchor.focus();
+    anchor.focus({ focusVisible: focusFirst });
   }
 
   function select(item: MenuItem, event: MouseEvent) {

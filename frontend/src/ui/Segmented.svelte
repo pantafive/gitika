@@ -94,7 +94,7 @@
     height: 17px;
     padding: 0 5px;
     border-radius: 9px;
-    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    background: var(--accent-soft);
     color: var(--accent);
     font: var(--type-caption);
     font-weight: 600;

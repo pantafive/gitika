@@ -74,6 +74,7 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 		popover.Hide()
 		event.Cancel()
 	})
+	focusPage(popover)
 
 	menu := app.NewMenu()
 	open := menu.Add("").OnClick(func(*application.Context) { showPopover(systemTray, popover) })

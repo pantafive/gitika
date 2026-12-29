@@ -2,8 +2,9 @@ package desktop
 
 /*
 #cgo CFLAGS: -x objective-c
-#cgo LDFLAGS: -framework Cocoa
+#cgo LDFLAGS: -framework Cocoa -framework WebKit
 #import <Cocoa/Cocoa.h>
+#import <WebKit/WebKit.h>
 
 static NSStatusBarButton *findStatusBarButton(NSView *view) {
 	if ([view isKindOfClass:[NSStatusBarButton class]]) {
@@ -39,6 +40,17 @@ static void setAdaptiveTrayImage(const void *light, int lightLength, const void 
 		}
 	});
 }
+
+static void focusWebView(void *window) {
+	NSWindow *popover = (__bridge NSWindow *)window;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		for (NSView *view in popover.contentView.subviews) {
+			if ([view isKindOfClass:[WKWebView class]]) {
+				[popover makeFirstResponder:view];
+			}
+		}
+	});
+}
 */
 import "C"
 
@@ -51,6 +63,16 @@ import (
 
 	"github.com/pantafive/gitika/i18n"
 )
+
+// A window that opens without a first responder gets one from AppKit as if Tab was pressed, and WebKit then puts the
+// keyboard ring on the first button of the page; the page itself takes the focus before that.
+func focusPage(popover *application.WebviewWindow) {
+	popover.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
+		if window := popover.NativeWindow(); window != nil {
+			C.focusWebView(window)
+		}
+	})
+}
 
 // A template image can only be one colour, and the tongue is pink; Wails has no handle on the menu bar's
 // appearance, so the icon is swapped natively once the status item exists.
