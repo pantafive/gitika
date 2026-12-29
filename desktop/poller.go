@@ -28,8 +28,13 @@ type fetchJob struct {
 }
 
 func (s *Service) run(ctx context.Context) {
+	isAsked := true
 	for {
-		s.pollAll()
+		// Each try to read a locked keychain asks the person for its password, so one who refused is asked again only
+		// for a refresh of their own.
+		s.poll(func(account *connectedAccount) bool {
+			return isAsked || !errors.Is(account.problem, settings.ErrKeychainLocked)
+		})
 		timer := time.NewTimer(accountPollInterval)
 		select {
 		case <-ctx.Done():
@@ -37,17 +42,15 @@ func (s *Service) run(ctx context.Context) {
 			return
 		case <-s.refresh:
 			timer.Stop()
+			isAsked = true
 		case <-timer.C:
+			isAsked = false
 		}
 	}
 }
 
 // GitHub asks clients not to poll notifications more often than once a minute.
 const accountPollInterval = time.Minute
-
-func (s *Service) pollAll() {
-	s.poll(func(*connectedAccount) bool { return true })
-}
 
 func (s *Service) poll(isWanted func(*connectedAccount) bool) {
 	var jobs []fetchJob

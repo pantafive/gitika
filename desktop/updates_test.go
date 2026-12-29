@@ -91,6 +91,20 @@ func TestInstallUpdateDownloadsAndRestartsOnce(t *testing.T) {
 	assert.Empty(t, updates.restarted)
 }
 
+func TestAReleaseThatAPersonInstallsOpensItsPage(t *testing.T) {
+	h := newHarness(t, setup{settings: automatic(""), releases: newFakeUpdater()})
+	h.start(t)
+	h.service.InstallUpdate()
+	state := h.awaitState(t, isOffered)
+	time.Sleep(pastQuiet)
+
+	h.service.InstallUpdate()
+
+	assert.False(t, state.InstallsUpdates)
+	assert.Equal(t, desktop.UpdateStatus{Version: newestRelease}, h.service.State().Update)
+	assert.Equal(t, []string{"https://github.com/pantafive/gitika/releases/tag/v" + newestRelease}, h.openedLinks())
+}
+
 func TestInstallUpdateWithoutAnOfferDoesNothing(t *testing.T) {
 	updates := newFakeUpdater()
 	updates.latestErr = errors.New("no network")

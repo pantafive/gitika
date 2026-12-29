@@ -307,6 +307,7 @@ export class DemoBackend implements Backend {
       agents: this.agents(),
       version: "1.0.0",
       update: this.update,
+      installsUpdates: true,
       systemNotificationsBlocked: this.isNotificationsBlocked,
       launchAtLogin: { isSupported: true, isEnabled: this.launchesAtLogin },
     });
@@ -785,6 +786,8 @@ export class DemoBackend implements Backend {
     this.isNotificationsBlocked = false;
     this.changed();
   }
+
+  async hide(): Promise<void> {}
 
   async quit(): Promise<void> {
     window.close();

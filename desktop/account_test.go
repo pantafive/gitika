@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pantafive/gitika/inbox"
+	"github.com/pantafive/gitika/settings"
 	"github.com/pantafive/gitika/signin"
 )
 
@@ -44,6 +45,7 @@ func TestConnectedAccount_ShowsAFailureOnceItLasts(t *testing.T) {
 		"a refused sign-in":                {problem: refused, synced: synced, now: synced, isShown: true},
 		"no failure, long after a refresh": {synced: synced, now: synced.Add(refreshGrace)},
 		"a refused sign-in, never updated": {problem: refused, now: launched, isShown: true},
+		"a keychain kept locked":           {problem: settings.ErrKeychainLocked, synced: synced, now: synced.Add(refreshGrace)},
 		"a token without its scopes":       {problem: describeForgeError(forge.ErrMissingScope), synced: synced, now: synced, isShown: true},
 	} {
 		t.Run(name, func(t *testing.T) {

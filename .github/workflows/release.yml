@@ -5,7 +5,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 # Queue tag pushes; never cancel a job in the middle of signing or notarization.
 concurrency:
@@ -15,6 +15,10 @@ jobs:
   release:
     name: Sign, notarize and publish
     runs-on: macos-latest
+    permissions:
+      contents: write
+    outputs:
+      dmg-sha256: ${{ steps.publish.outputs.dmg-sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,6 +120,7 @@ jobs:
           (cd dist && shasum -a 256 "Gitika-$VERSION.zip" > SHA256SUMS)
 
       - name: Publish the release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -125,22 +130,33 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" dist/Gitika.dmg "dist/Gitika-$VERSION.dmg" \
             "dist/Gitika-$VERSION.zip" dist/SHA256SUMS --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false
+          echo "dmg-sha256=$(shasum -a 256 "dist/Gitika-$VERSION.dmg" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
 
-      # Only after the release is public: the cask must never point at a draft. TAP_DEPLOY_KEY is the private half of
-      # a deploy key with write access to the tap repository alone. A failure here leaves the release live; re-running
-      # is safe.
+  # Only after the release is public: the cask must never point at a draft. A failure here leaves the release live;
+  # re-running is safe.
+  homebrew:
+    name: Homebrew
+    needs: release
+    runs-on: ubuntu-24.04
+    steps:
+      # TAP_DEPLOY_KEY is the private half of a deploy key with write access to the tap repository alone.
       - name: Check out the Homebrew tap
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: pantafive/homebrew-tap
           ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}
-          path: tap
 
       - name: Bump the Homebrew cask
+        env:
+          SHA256: ${{ needs.release.outputs.dmg-sha256 }}
         run: |
-          SHA256=$(shasum -a 256 "dist/Gitika-$VERSION.dmg" | awk '{print $1}')
-          cd tap
-          sed -i '' \
+          VERSION=${GITHUB_REF_NAME#v}
+          # Re-running this job of an older release must not bring the older version back.
+          if ! { sed -n 's/^  version "\(.*\)"$/\1/p' Casks/gitika.rb; echo "$VERSION"; } | sort -VC; then
+            echo "Cask is newer than $VERSION"
+            exit 0
+          fi
+          sed -i \
             -e "s/^  version .*/  version \"$VERSION\"/" \
             -e "s/^  sha256 .*/  sha256 \"$SHA256\"/" Casks/gitika.rb
           if git diff --quiet; then
@@ -151,3 +167,68 @@ jobs:
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -am "gitika $VERSION"
           git push
+
+  # After the release for macOS is public, so that a failure here holds back nothing but its own system. Re-running a
+  # failed job adds its files to the same release; until then the app on that system offers no update.
+  packages:
+    name: Packages for ${{ matrix.system }}
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows, linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: GTK and WebKitGTK, which wails3 needs too, and the installer's compiler
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev nsis
+
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: "2026.11.5"
+          install_args: go node task go:github.com/wailsapp/wails/v3/cmd/wails3
+
+      - name: Build
+        run: mise exec -- build/release.sh ${{ matrix.system }} "${GITHUB_REF_NAME#v}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ matrix.system }}
+          path: dist
+
+  # On a machine of its own, so that no package installed or run by the build can reach the signing key or the release.
+  publish:
+    name: Publish for ${{ matrix.system }}
+    needs: [release, packages]
+    # One system whose packages failed does not hold back the other.
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-${{ matrix.system }}
+          path: dist
+
+      - name: Sign the update for Windows
+        if: matrix.system == 'windows'
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: build/windows/sign-update.sh "dist/Gitika-${GITHUB_REF_NAME#v}-windows-x64.zip"
+
+      - name: Add the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber

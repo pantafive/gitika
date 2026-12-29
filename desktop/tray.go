@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"runtime"
-	"strconv"
 	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -20,6 +19,8 @@ const (
 type TrayIcons struct {
 	LightTheme []byte
 	DarkTheme  []byte
+	// AnyTheme is the bell on a background of its own, for a panel whose colour is unknown.
+	AnyTheme []byte
 }
 
 type Tray struct {
@@ -29,12 +30,13 @@ type Tray struct {
 	// Wails calls event listeners on goroutines of their own, so renders can overlap.
 	mu sync.Mutex
 	// The menu's labels and the language they were written in; render rewrites them when the language changes.
-	language              i18n.Language
-	refresh, update, quit *application.MenuItem
+	language                    i18n.Language
+	open, refresh, update, quit *application.MenuItem
+	icons                       TrayIcons
 }
 
 func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
-	popover := app.Window.NewWithOptions(application.WebviewWindowOptions{
+	options := application.WebviewWindowOptions{
 		Name:             "popover",
 		Width:            popoverWidth,
 		Height:           popoverHeight,
@@ -43,7 +45,6 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 		DisableResize:    true,
 		AlwaysOnTop:      true,
 		HideOnFocusLost:  true,
-		HideOnEscape:     true,
 		URL:              "/",
 		BackgroundType:   application.BackgroundTypeTranslucent,
 		BackgroundColour: application.NewRGBA(0, 0, 0, 0),
@@ -52,7 +53,13 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 			CollectionBehavior: application.MacWindowCollectionBehaviorCanJoinAllSpaces | application.MacWindowCollectionBehaviorFullScreenAuxiliary,
 		},
 		Windows: application.WindowsWindow{HiddenOnTaskbar: true, BackdropType: application.Acrylic},
-	})
+	}
+	if runtime.GOOS == "windows" {
+		// Windows draws its own close button under the translucent page, frameless or not.
+		options.CloseButtonState = application.ButtonHidden
+	}
+	popover := app.Window.NewWithOptions(options)
+	systemTray := app.SystemTray.New()
 	// Notifications switched back on in System Settings should clear the warning the next time the popover opens.
 	popover.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
 		if runtime.GOOS == "darwin" {
@@ -69,16 +76,26 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 	})
 
 	menu := app.NewMenu()
+	open := menu.Add("").OnClick(func(*application.Context) { showPopover(systemTray, popover) })
+	// Some Linux panels show the menu on every click; a click on the menu bar of macOS always opens the popover.
+	open.SetHidden(runtime.GOOS == "darwin")
 	refresh := menu.Add("").OnClick(func(*application.Context) { service.Refresh() })
 	update := menu.Add("").OnClick(func(*application.Context) { service.InstallUpdate() })
 	menu.AddSeparator()
 	quit := menu.Add("").OnClick(func(*application.Context) { app.Quit() })
 
-	systemTray := app.SystemTray.New()
 	setTrayIcon(app, systemTray, icons)
-	systemTray.SetTooltip("Gitika")
 	systemTray.SetMenu(menu)
 	systemTray.AttachWindow(popover).WindowOffset(popoverOffset)
+	if runtime.GOOS == "linux" {
+		systemTray.OnClick(func() {
+			if popover.IsVisible() {
+				popover.Hide()
+			} else {
+				showPopover(systemTray, popover)
+			}
+		})
+	}
 
 	// macOS asks a running app to reopen when it is launched again or its banner is clicked, and Wails would then show
 	// every hidden window unfocused, where the popover never loses focus and so never hides; the tray opens it instead.
@@ -87,14 +104,29 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 		go systemTray.ShowWindow()
 	})
 
-	tray := &Tray{systemTray: systemTray, popover: popover, service: service, refresh: refresh, update: update, quit: quit}
+	tray := &Tray{systemTray: systemTray, popover: popover, service: service, icons: icons, open: open, refresh: refresh, update: update, quit: quit}
 	tray.render()
+	if runtime.GOOS == "linux" {
+		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+			if !hasTrayPanel() {
+				tray.Open()
+			}
+		})
+	}
 	app.Event.On(EventInboxChanged, func(*application.CustomEvent) { tray.render() })
 	return tray
 }
 
 func (t *Tray) Open() {
-	t.systemTray.ShowWindow()
+	showPopover(t.systemTray, t.popover)
+}
+
+func showPopover(systemTray *application.SystemTray, popover *application.WebviewWindow) {
+	systemTray.ShowWindow()
+	if runtime.GOOS == "linux" {
+		// X11 window managers place a window whenever it appears, and only a move after that holds.
+		_ = systemTray.PositionWindow(popover, popoverOffset)
+	}
 }
 
 func (t *Tray) IsOpen() bool { return t.popover.IsVisible() }
@@ -103,11 +135,15 @@ func (t *Tray) render() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	state := t.service.State()
-	t.systemTray.SetLabel(trayLabel(state.NeedsYou))
+	// Every time, changed or not: Wails loses an icon that is set while the tray starts.
+	setTrayCount(t.systemTray, t.icons, state.Language, state.NeedsYou)
 	update := "tray.update"
-	if state.Update.IsInstalling {
+	switch {
+	case !state.InstallsUpdates:
+		update = "tray.update.manual"
+	case state.Update.IsInstalling:
 		update = "tray.update.active"
-	} else if state.Update.Error != nil {
+	case state.Update.Error != nil:
 		update = "tray.update.failed"
 	}
 	t.update.SetLabel(state.Language.T(update, state.Update.Version))
@@ -115,14 +151,8 @@ func (t *Tray) render() {
 	t.update.SetHidden(state.Update.Version == "")
 	if state.Language != t.language {
 		t.language = state.Language
+		t.open.SetLabel(t.language.T("tray.open"))
 		t.refresh.SetLabel(t.language.T("tray.refresh"))
 		t.quit.SetLabel(t.language.T("tray.quit"))
 	}
-}
-
-func trayLabel(needsYou int) string {
-	if needsYou == 0 {
-		return ""
-	}
-	return strconv.Itoa(needsYou)
 }

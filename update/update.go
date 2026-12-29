@@ -31,35 +31,65 @@ const stagingPrefix = "wails-update-"
 // ErrRefused is a download that may not take the app's place, which another try would not change.
 var ErrRefused = errors.New("refused")
 
-var assetRe = regexp.MustCompile(`^Gitika-\d+\.\d+\.\d+\.zip$`)
-
 type Options struct {
 	Module  *updater.Updater
 	Version string
 	// API overrides https://api.github.com.
 	API string
-	// Requirement is what the code signature of an update has to meet, in Apple's code requirement language.
+	// Asset names the file of a release that this system takes, with %s in place of the version.
+	Asset string
+	// Requirement is what the code signature of an update for macOS has to meet, in Apple's code requirement language.
 	Requirement string
-	Executable  string
+	// Keys are the public keys, in PEM, one of which has to have signed the checksum of an update without a
+	// Requirement. A second key lets an update replace a lost one.
+	Keys       []byte
+	Executable string
 }
 
+// Source finds the newest release.
+type Source struct {
+	module  *updater.Updater
+	asset   string
+	assetRe *regexp.Regexp
+}
+
+// Updater replaces the app with the newest release.
 type Updater struct {
-	module      *updater.Updater
+	*Source
 	requirement string
-	infoPlist   string
+	// target is what an update replaces: the bundle on macOS, the program elsewhere.
+	target string
+}
+
+// NewSource is for a system on which a person installs the releases; New is for the others.
+func NewSource(options Options) (*Source, error) {
+	return newSource(options, func(source github.Config, _ *regexp.Regexp) (updater.Provider, error) { return github.New(source) })
 }
 
 func New(options Options) (*Updater, error) {
-	provider, err := github.New(github.Config{
-		Repository:    "pantafive/gitika",
-		BaseURL:       options.API,
-		ChecksumAsset: "SHA256SUMS",
-		AssetMatcher: func(_ updater.CheckRequest, assets []github.ReleaseAsset) int {
-			return slices.IndexFunc(assets, func(asset github.ReleaseAsset) bool { return assetRe.MatchString(asset.Name) })
-		},
-		// The provider's own client would cut a download off after 30 seconds; a stalled one still has to end.
-		HTTPClient: &http.Client{Timeout: 10 * time.Minute},
+	if options.Requirement == "" {
+		source, err := newSource(options, func(source github.Config, assetRe *regexp.Regexp) (updater.Provider, error) {
+			return newSigned(source, assetRe, options.Keys)
+		})
+		return &Updater{Source: source, target: options.Executable}, err
+	}
+	source, err := newSource(options, func(source github.Config, _ *regexp.Regexp) (updater.Provider, error) {
+		source.ChecksumAsset = "SHA256SUMS"
+		return github.New(source)
 	})
+	bundle := filepath.Dir(filepath.Dir(filepath.Dir(options.Executable)))
+	return &Updater{Source: source, requirement: options.Requirement, target: bundle}, err
+}
+
+func newSource(options Options, provide func(github.Config, *regexp.Regexp) (updater.Provider, error)) (*Source, error) {
+	assetRe := regexp.MustCompile("^" + strings.Replace(regexp.QuoteMeta(options.Asset), "%s", `\d+\.\d+\.\d+`, 1) + "$")
+	provider, err := provide(github.Config{
+		Repository: "pantafive/gitika",
+		BaseURL:    options.API,
+		// The provider's own client would cut a download off after 30 seconds; a stalled one still has to end.
+		HTTPClient:   &http.Client{Timeout: 10 * time.Minute},
+		AssetMatcher: matching(assetRe),
+	}, assetRe)
 	if err != nil {
 		return nil, fmt.Errorf("release source: %w", err)
 	}
@@ -70,11 +100,13 @@ func New(options Options) (*Updater, error) {
 	}); err != nil {
 		return nil, fmt.Errorf("start updater: %w", err)
 	}
-	return &Updater{
-		module:      options.Module,
-		requirement: options.Requirement,
-		infoPlist:   filepath.Join(filepath.Dir(filepath.Dir(options.Executable)), "Info.plist"),
-	}, nil
+	return &Source{module: options.Module, asset: options.Asset, assetRe: assetRe}, nil
+}
+
+func matching(name *regexp.Regexp) github.AssetMatcher {
+	return func(_ updater.CheckRequest, assets []github.ReleaseAsset) int {
+		return slices.IndexFunc(assets, func(asset github.ReleaseAsset) bool { return name.MatchString(asset.Name) })
+	}
 }
 
 // Unfinished is the version a restart was to bring when the old one started again instead; empty otherwise. It removes
@@ -89,13 +121,13 @@ func (u *Updater) Unfinished() string {
 }
 
 // Latest is the version of the newest release, or empty when the app is up to date.
-func (u *Updater) Latest(ctx context.Context) (string, error) {
-	release, err := u.module.Check(ctx)
+func (s *Source) Latest(ctx context.Context) (string, error) {
+	release, err := s.module.Check(ctx)
 	if err != nil {
 		return "", fmt.Errorf("latest release: %w", err)
 	}
 	// The archive's name also keeps the version, which becomes a part of the code requirement, to digits and dots.
-	if release == nil || release.Artifact.Filename != "Gitika-"+release.Version+".zip" {
+	if release == nil || release.Artifact.Filename != fmt.Sprintf(s.asset, release.Version) {
 		return "", nil
 	}
 	return release.Version, nil
@@ -108,44 +140,51 @@ func (u *Updater) Download(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// A bundle that belongs to someone else, or a read-only volume, is found before the app quits for nothing.
-	file, err := os.OpenFile(u.infoPlist, os.O_WRONLY, 0)
-	if err != nil {
-		return fmt.Errorf("open the app for writing: %w", err)
+	// The module would go on with the release it saw before.
+	if version == "" {
+		return errors.New("the release on offer is gone")
 	}
-	_ = file.Close()
+	if u.requirement != "" {
+		// A bundle that belongs to someone else, or a read-only volume, is found before the app quits for nothing.
+		file, err := os.OpenFile(filepath.Join(u.target, "Contents", "Info.plist"), os.O_WRONLY, 0)
+		if err != nil {
+			return fmt.Errorf("open the app for writing: %w", err)
+		}
+		_ = file.Close()
+	}
 	u.removeLeftovers()
 	if err := u.module.DownloadAndInstall(ctx); err != nil {
 		return fmt.Errorf("download %s: %w", version, err)
 	}
 
-	bundle := u.module.DownloadedPath()
-	if err := u.verify(ctx, bundle, version); err != nil {
-		u.Discard()
-		return err
+	payload := u.module.DownloadedPath()
+	if u.requirement != "" {
+		if err := u.verify(ctx, payload, version); err != nil {
+			u.Discard()
+			return err
+		}
 	}
 	_ = os.Setenv(versionVariable, version)
-	_ = os.Setenv(stagingVariable, filepath.Dir(bundle))
+	_ = os.Setenv(stagingVariable, filepath.Dir(payload))
 	return nil
 }
 
 // removeLeftovers removes the downloads of runs that were killed before they could. It waits for the next download
 // rather than running at the start, when a helper may still be moving one into the app's place.
 func (u *Updater) removeLeftovers() {
-	app := filepath.Dir(filepath.Dir(u.infoPlist))
-	stagings, _ := filepath.Glob(filepath.Join(filepath.Dir(app), stagingPrefix+"*"))
+	stagings, _ := filepath.Glob(filepath.Join(filepath.Dir(u.target), stagingPrefix+"*"))
 	for _, staging := range stagings {
-		if holds(staging, filepath.Base(app)) {
+		if u.holds(staging) {
 			discard(staging)
 		}
 	}
 }
 
 // holds reports whether the folder keeps a download of the app: other apps built with Wails name theirs the same way.
-func holds(staging, app string) bool {
+func (u *Updater) holds(staging string) bool {
 	entries, _ := os.ReadDir(staging)
 	return slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
-		return entry.Name() == app || assetRe.MatchString(entry.Name())
+		return entry.Name() == filepath.Base(u.target) || u.assetRe.MatchString(entry.Name())
 	})
 }
 

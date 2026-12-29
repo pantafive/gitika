@@ -28,6 +28,7 @@ const (
 	FailureRulesChanged              FailureCode = "rules_changed"
 	FailureApprovalCleanupFailed     FailureCode = "approval_cleanup_failed"
 	FailureAccountTokenCleanupFailed FailureCode = "account_token_cleanup_failed"
+	FailureNoKeychain                FailureCode = "no_keychain"
 	FailureUpdateLocation            FailureCode = "update_location"
 	FailureUpdateFailed              FailureCode = "update_failed"
 )
@@ -153,6 +154,7 @@ var (
 	errRulesChanged              = &applicationError{code: FailureRulesChanged}
 	errApprovalCleanupFailed     = &applicationError{code: FailureApprovalCleanupFailed}
 	errAccountTokenCleanupFailed = &applicationError{code: FailureAccountTokenCleanupFailed}
+	errNoKeychain                = &applicationError{code: FailureNoKeychain}
 	errUpdateLocation            = &applicationError{code: FailureUpdateLocation}
 	errUpdateFailed              = &applicationError{code: FailureUpdateFailed}
 )

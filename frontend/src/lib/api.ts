@@ -10,7 +10,7 @@ export type Departure = Omit<WireDeparture, "item" | "reasons"> & {
   reasons: WorkReason[];
 };
 
-import { Application, Clipboard, Events } from "@wailsio/runtime";
+import { Application, Clipboard, Events, Window } from "@wailsio/runtime";
 import { FailureCode } from "../../bindings/github.com/pantafive/gitika/desktop/models.js";
 import * as Service from "../../bindings/github.com/pantafive/gitika/desktop/service.js";
 import { type Key, t } from "./i18n";
@@ -294,6 +294,7 @@ export interface Backend {
   gitHubCLIAccounts(): Promise<GitHubCLIAccount[]>;
   addGitHubCLIAccount(host: string, login: string): Promise<void>;
   installUpdate(): Promise<void>;
+  hide(): Promise<void>;
   quit(): Promise<void>;
   onChange(listener: () => void): () => void;
 }
@@ -347,6 +348,7 @@ const wails: Backend = {
   gitHubCLIAccounts: async () => (await Service.GitHubCLIAccounts()) ?? [],
   addGitHubCLIAccount: (host, login) => Service.AddGitHubCLIAccount(host, login),
   installUpdate: () => Service.InstallUpdate(),
+  hide: () => Window.Hide(),
   quit: () => Application.Quit(),
   onChange: (listener) => Events.On(inboxChanged, () => listener()),
 };
@@ -379,6 +381,7 @@ const failureKeys: ReadonlyMap<string, Key> = new Map(
     rules_changed: "error.rules_changed",
     approval_cleanup_failed: "error.approval_cleanup_failed",
     account_token_cleanup_failed: "error.account_token_cleanup_failed",
+    no_keychain: "error.no_keychain",
     update_location: "error.update_location",
     update_failed: "error.update_failed",
   } satisfies Record<Exclude<NonNullable<Failure["code"]>, "">, Key>),

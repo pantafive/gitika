@@ -10,6 +10,7 @@ import (
 	"github.com/pantafive/gitika/forge"
 	"github.com/pantafive/gitika/inbox"
 
+	"github.com/pantafive/gitika/settings"
 	"github.com/pantafive/gitika/signin"
 )
 
@@ -78,7 +79,7 @@ func (s *Service) addAccount(account forge.Account, credential signin.Credential
 		return errDuplicateAccount
 	}
 	if err := s.deps.Tokens.SetCredential(account.ID, credential); err != nil {
-		return fmt.Errorf("save token: %w", err)
+		return describeTokenError(err)
 	}
 	current.Accounts = append(slices.Clone(current.Accounts), account)
 	if err := s.deps.Settings.Save(current); err != nil {
@@ -98,6 +99,13 @@ func (s *Service) addAccount(account forge.Account, credential signin.Credential
 	s.deps.Logger.Info("account added", "account", account.ID)
 	s.Refresh()
 	return nil
+}
+
+func describeTokenError(err error) error {
+	if errors.Is(err, settings.ErrNoKeychain) {
+		return errNoKeychain.withCause(err)
+	}
+	return fmt.Errorf("save token: %w", err)
 }
 
 func (s *Service) RemoveAccount(id forge.AccountID) error {

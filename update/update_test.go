@@ -127,7 +127,7 @@ func newFixture(t *testing.T, api, signedAs string) fixture {
 	f := fixture{module: updater.New(silentHost{}), infoPlist: filepath.Join(contents, "Info.plist")}
 	require.NoError(t, os.WriteFile(f.infoPlist, []byte("installed"), 0o644))
 	updates, err := update.New(update.Options{
-		Module: f.module, Version: installed, API: api, Requirement: signedAs,
+		Module: f.module, Version: installed, API: api, Asset: "Gitika-%s.zip", Requirement: signedAs,
 		Executable: filepath.Join(contents, "MacOS", "rocket"),
 	})
 	require.NoError(t, err)

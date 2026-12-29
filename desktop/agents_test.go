@@ -24,6 +24,7 @@ import (
 	"github.com/pantafive/gitika/claudecode"
 	"github.com/pantafive/gitika/desktop"
 	"github.com/pantafive/gitika/settings"
+	"github.com/pantafive/gitika/testfile"
 	"github.com/pantafive/gitika/watch"
 )
 
@@ -587,7 +588,7 @@ func TestAgents_SocketIsOwnerOnlyAndReclaimsStaleSocket(t *testing.T) {
 
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	assert.Equal(t, testfile.Mode(0o600), info.Mode().Perm())
 	require.Empty(t, client.call(t, agentwire.Request{Op: agentwire.OpHello, Client: "codex"}).Error)
 }
 

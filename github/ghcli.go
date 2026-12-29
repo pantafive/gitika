@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/pantafive/gitika/process"
 	"github.com/pantafive/gitika/redact"
 )
 
@@ -27,7 +28,10 @@ type CLIAccount struct {
 // CLIRunner runs gh with the given arguments and returns its standard output, also when gh exits non-zero.
 type CLIRunner func(ctx context.Context, args ...string) ([]byte, error)
 
-func DefaultGHPaths() []string {
+func DefaultGHPaths(goos string) []string {
+	if goos == "windows" {
+		return nil
+	}
 	return slices.Clone(defaultGHPaths)
 }
 
@@ -38,7 +42,7 @@ func GHRunner(fallbackPaths ...string) CLIRunner {
 			return nil, err
 		}
 		var stdout, stderr bytes.Buffer
-		cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // path is the located gh binary; args are fixed by this package and no shell is involved
+		cmd := process.Command(ctx, path, args...)
 		cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		if err := cmd.Run(); err != nil {

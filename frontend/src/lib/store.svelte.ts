@@ -34,6 +34,7 @@ const emptyState: State = {
   revision: 0,
   version: "",
   update: { isInstalling: false },
+  installsUpdates: true,
   language: "",
   signIn: {
     forge: Forge.$zero,
@@ -383,6 +384,10 @@ export class Store {
 
   async openNotificationSettings(): Promise<void> {
     await this.#backend.openNotificationSettings();
+  }
+
+  async hide(): Promise<void> {
+    await this.#backend.hide();
   }
 
   async quit(): Promise<void> {

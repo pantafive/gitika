@@ -115,6 +115,7 @@ export const needsSignIn = (status: AccountStatus) =>
 // saying so.
 export const isUnread = (status: AccountStatus) =>
   !hasProblem(status) &&
+  !status.isKeychainLocked &&
   (!status.workSyncedAt || (status.capabilities.hasConversations && !status.conversationsSyncedAt));
 
 const isStale = (status: AccountStatus) => hasProblem(status) && !needsSignIn(status);

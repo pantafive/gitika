@@ -11,11 +11,19 @@ import (
 	"github.com/pantafive/gitika/update"
 )
 
-// Updater finds a newer release of the app and installs it.
+// releasePage is where a person downloads a release.
+const releasePage = "https://github.com/pantafive/gitika/releases/tag/v"
+
+// Releases finds a newer release of the app.
+type Releases interface {
+	// Latest is the version of the newest release, or empty when the app is up to date.
+	Latest(ctx context.Context) (string, error)
+}
+
+// Updater installs the newest release.
 type Updater interface {
 	// Unfinished is the version whose installation failed after the app quit for it; empty otherwise.
 	Unfinished() string
-	Latest(ctx context.Context) (string, error)
 	Download(ctx context.Context) error
 	Restart(ctx context.Context) error
 	// Discard removes a download that will not be installed.
@@ -38,7 +46,7 @@ func (s *Service) watchReleases(ctx context.Context) {
 		// The system clock's monotonic reading leaves sleep out.
 		if now := s.deps.Now().Round(0); now.Sub(checked) >= 24*time.Hour {
 			checked = now
-			version, err := s.deps.Updates.Latest(ctx)
+			version, err := s.deps.Releases.Latest(ctx)
 			if err != nil {
 				s.deps.Logger.Info("latest release unknown", "error", err)
 				checked = now.Add(-23 * time.Hour)
@@ -53,7 +61,7 @@ func (s *Service) watchReleases(ctx context.Context) {
 			}
 		}
 		// Taken before the try: the switch may turn off and on again while it runs.
-		if s.currentSettings().Preferences.UpdatesAutomatically && s.isUpdateUntried.Swap(false) && s.updateAutomatically(ctx) {
+		if s.deps.Updates != nil && s.currentSettings().Preferences.UpdatesAutomatically && s.isUpdateUntried.Swap(false) && s.updateAutomatically(ctx) {
 			s.isUpdateUntried.Store(true)
 		}
 		select {
@@ -133,8 +141,17 @@ func (s *Service) claimUpdate(excluded string) string {
 	return version
 }
 
-// InstallUpdate replaces the app with the release on offer and starts it again.
+// InstallUpdate replaces the app with the release on offer and starts it again, or opens the page of a release that a
+// person installs.
 func (s *Service) InstallUpdate() {
+	if s.deps.Updates == nil {
+		if version := s.State().Update.Version; version != "" {
+			if err := s.deps.OpenURL(releasePage + version); err != nil {
+				s.deps.Logger.Error("opening the release failed", "version", version, "error", err)
+			}
+		}
+		return
+	}
 	version := s.claimUpdate("")
 	if version == "" {
 		return
