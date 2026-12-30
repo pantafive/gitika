@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,7 +19,8 @@ import (
 // gets arguments of its own, and names tell nothing: Volta's wrapper of claude is called claude too.
 func (*CLI) ChatOf(ctx context.Context, agent int) string {
 	chat := os.Getenv("ORCA_AGENT_SESSION_ID")
-	if chat == "" {
+	// Windows has no ps, and everyone who uses the computer may be able to create \bin on the current drive.
+	if chat == "" || runtime.GOOS == "windows" {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
