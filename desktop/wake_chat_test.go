@@ -140,6 +140,24 @@ func TestEventAChatStoppedWithoutTakingWakesIt(t *testing.T) {
 	assert.Contains(t, h.resume(t), left.URL)
 }
 
+func TestCheckOfAWatchedPullRequestWakesAStoppedChat(t *testing.T) {
+	h := newChatHarness(t)
+	mcp := startAgentMCP(t, h.path, "claude-code", agentmcp.Options{Session: claudeSession, Chat: assistantChat})
+	require.False(t, mcp.tool(t, "watch", map[string]any{"urls": []string{rocketURL}}).IsError)
+	h.stopChat(t, mcp)
+
+	passed := watch.Event{
+		ID: "checks-passed", Kind: watch.KindChecksPassed, Topic: rocketPullRequest, Summary: "all checks passed",
+		URL: rocketURL + "/checks", At: *h.now.Load(),
+	}
+	h.watcher.publish(passed)
+	require.NoError(t, h.service.UpdatePreferences(settings.PreferencesPatch{}))
+
+	assert.Equal(t, assistantChat, h.nextMessage(t).chat)
+	assert.Contains(t, h.resume(t), passed.URL)
+	assert.Empty(t, h.messages)
+}
+
 func TestEventARuleSkipsDoesNotWakeAStoppedChat(t *testing.T) {
 	store := settings.NewAgentSessionFile(filepath.Join(t.TempDir(), "agent-sessions.json"))
 	h := newChatHarness(t, func(given *setup) {

@@ -651,14 +651,6 @@ func TestPollReportsNewActivity(t *testing.T) {
 			}},
 		},
 		{
-			name:   "merge conflict",
-			change: func(p *forgePullRequest) { p.mergeable = "CONFLICTING" },
-			want: []watch.Event{{
-				ID: "octo-org/rocket#12:conflict:a1a1a1a", Kind: watch.KindConflict, Topic: rocket12,
-				At: minute(5), URL: rocketPullURL, Summary: "has merge conflicts",
-			}},
-		},
-		{
 			name: "merge reports merged without the accompanying close",
 			change: func(p *forgePullRequest) {
 				p.state = "MERGED"
@@ -698,6 +690,25 @@ func TestPollReportsNewActivity(t *testing.T) {
 			assert.Equal(t, tc.want, events)
 		})
 	}
+}
+
+func TestConflictIsDatedWhenItIsFound(t *testing.T) {
+	pullRequest := newRocketPullRequest()
+	fake, watcher := newForge(t, pullRequest)
+	poll(t, watcher, rocket12)
+	fake.update(func() { pullRequest.mergeable = "CONFLICTING" })
+	before := time.Now()
+
+	events := poll(t, watcher, rocket12)
+
+	require.Len(t, events, 1)
+	found := events[0]
+	assert.WithinRange(t, found.At, before, time.Now())
+	found.At = time.Time{}
+	assert.Equal(t, watch.Event{
+		ID: "octo-org/rocket#12:conflict:a1a1a1a", Kind: watch.KindConflict, Topic: rocket12,
+		URL: rocketPullURL, Summary: "has merge conflicts",
+	}, found)
 }
 
 func TestPollKeepsTopicExactlyAsWatched(t *testing.T) {

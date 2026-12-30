@@ -762,10 +762,11 @@ func (s snapshot) headEvents(topic watch.Topic, detail detailPayload) []watch.Ev
 	}
 	mergeable := knownMergeable(s.mergeable, detail.Mergeable)
 	if mergeable == mergeConflicting && s.mergeable != mergeConflicting {
+		// A push to the base branch brings a conflict and leaves updatedAt of the pull request alone, maybe days old.
 		events = append(events, watch.Event{
 			ID:      prefix + string(watch.KindConflict) + ":" + detail.HeadRefOid,
 			Kind:    watch.KindConflict,
-			At:      detail.UpdatedAt,
+			At:      time.Now(),
 			URL:     detail.URL,
 			Summary: "has merge conflicts",
 		})

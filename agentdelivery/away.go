@@ -1,7 +1,9 @@
 package agentdelivery
 
 import (
+	"cmp"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -9,13 +11,13 @@ import (
 )
 
 // A session's host is the app its chat is open in. A host may end the process of an idle chat and start it again only
-// for a message, so nothing reaches the chat's session by itself. For a session with a standing subscription the hub
-// leaves a connection of its own in place of the last one: it keeps reading, its events wait for the session's return,
-// and the chat is asked to start for them.
+// for a message, so nothing reaches the chat's session by itself. For a session that still has something to hear of the
+// hub leaves a connection of its own in place of the last one: it keeps reading, its events wait for the session's
+// return, and the chat is asked to start for them.
 
 const (
 	// wakeDelay is left to a session to reconnect by itself after the app restarted, as its MCP server redials up to
-	// half a minute apart, and to the host after a chat could not be asked to start.
+	// half a minute apart, and to a host that could not be asked, before any chat is tried again.
 	wakeDelay = time.Minute
 	// wakeAgain is the pause after a chat was asked to start. It doubles while the same events wait, as when the start
 	// was lost or the chat comes and goes without taking them.
@@ -25,10 +27,18 @@ const (
 	wakeLimit = 8
 	// closedAgain is the pause before the host is asked a second time whether a chat is closed.
 	closedAgain = 5 * time.Minute
+	// No more than startsAtOnce chats start within startsApart, however many have news, as after days with the app off:
+	// a started agent takes some 250 MB of memory, and its host may keep it for half an hour after its turn.
+	startsAtOnce = 3
+	startsApart  = 10 * time.Minute
 )
 
-// ErrChatClosed means the session's chat is closed, so nothing starts it again.
-var ErrChatClosed = errors.New("the session's chat is closed")
+var (
+	// ErrChatClosed means the session's chat is closed, so nothing starts it again.
+	ErrChatClosed = errors.New("the session's chat is closed")
+	// ErrHostUnavailable means the host could not be asked, so the chat did not start.
+	ErrHostUnavailable = errors.New("the app the chat is open in does not answer")
+)
 
 // Wake is a stopped chat to start for the events that wait for its session.
 type Wake struct {
@@ -47,28 +57,42 @@ func (h *Hub) KeepOnly(wanted func(client, session string, e watch.Event) bool) 
 }
 
 // SetChat names the chat the session runs in by an ID that only its host reads. An adapter that knows none leaves the
-// one known before.
+// one known before. A chat that goes on under another session is no longer started for the one before.
 func (s *Connection) SetChat(chat string) {
+	if chat == "" {
+		return
+	}
 	h := s.hub
 	h.mu.Lock()
-	if chat == "" || chat == s.chat {
-		h.mu.Unlock()
-		return
+	hasChanged := chat != s.chat
+	for _, other := range h.subs {
+		if other.chat == chat && other.subscriptionState != s.subscriptionState {
+			other.chat = ""
+			hasChanged = true
+		}
 	}
 	s.chat = chat
 	h.mu.Unlock()
-	h.changed()
+	if hasChanged {
+		h.changed()
+	}
 }
 
-// hasStandingSubscription tells a session that waits for whatever comes from one that watches single threads, whose
-// work ends with them.
+// hasStandingSubscription tells a session that waits for whatever comes from one that watches single threads, which
+// has nothing to wait for once they are closed.
 func (s *Connection) hasStandingSubscription() bool {
 	return len(s.repositories) > 0 || len(s.addressed) > 0 ||
 		slices.ContainsFunc(s.authors, func(a *authorState) bool { return a.Status != "cancelled" })
 }
 
 func (s *Connection) isWakeable() bool {
-	return s.chat != "" && !s.paused && s.hasStandingSubscription()
+	return s.chat != "" && !s.paused && (s.hasStandingSubscription() || s.hasNews() ||
+		slices.ContainsFunc(s.policy.Watched(), func(w watch.WatchedTopic) bool { return !w.IsClosed() }))
+}
+
+// hasNews reports whether something waits that the chat may be started for.
+func (s *subscriptionState) hasNews() bool {
+	return slices.ContainsFunc(s.waiting, func(e watch.Event) bool { return e.At.IsZero() || !e.At.Before(s.newsFrom) })
 }
 
 // standInLocked leaves the hub's own connection in place of the session's last one.
@@ -98,8 +122,8 @@ func (s *Connection) Keep(events ...watch.Event) {
 		h.mu.Unlock()
 		return
 	}
-	// The first event to wait in a stopped chat: the chat took all earlier ones.
-	if s.isStandIn && len(s.waiting) == 0 {
+	// The first news to wait in a stopped chat: the chat took all earlier ones.
+	if s.isStandIn && !s.hasNews() {
 		if s.wakes > 1 {
 			s.wakeAfter = h.now().Add(wakeDelay)
 		}
@@ -114,8 +138,14 @@ func (s *Connection) Keep(events ...watch.Event) {
 		back.DeliverWaiting()
 		return
 	}
-	if dormant := h.dormant[sessionKey{s.client, s.session}]; dormant != nil {
-		dormant.record.Waiting = slices.Clone(s.waiting)
+	key := sessionKey{s.client, s.session}
+	if dormant := h.dormant[key]; dormant != nil {
+		if s.isWakeable() {
+			delete(h.dormant, key)
+			s.standInLocked()
+		} else {
+			dormant.record.Waiting = slices.Clone(s.waiting)
+		}
 	}
 	h.mu.Unlock()
 	h.changed()
@@ -138,7 +168,7 @@ func (s *Connection) DeliverWaiting() {
 }
 
 func (s *Connection) awaitsWake() bool {
-	return s.isStandIn && s.isWakeable() && len(s.waiting) > 0 && s.wakes < wakeLimit
+	return s.isStandIn && s.isWakeable() && s.hasNews() && s.wakes < wakeLimit
 }
 
 // AwaitsWake reports whether BeginWakes has a chat to start, now or once its wait is over.
@@ -148,46 +178,86 @@ func (h *Hub) AwaitsWake() bool {
 	return slices.ContainsFunc(h.subs, (*Connection).awaitsWake)
 }
 
+// isWithin reports whether less than span has passed since at. A moment ahead of now is none: the clock was set back.
+func isWithin(span time.Duration, at, now time.Time) bool {
+	return !at.After(now) && now.Sub(at) < span
+}
+
 // BeginWakes hands out the chats to start now. A chat whose events still wait is handed out again after a pause.
 func (h *Hub) BeginWakes() []Wake {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
+	maps.DeleteFunc(h.started, func(_ *Connection, at time.Time) bool { return !isWithin(startsApart, at, now) })
+	if isWithin(wakeDelay, h.unavailableAt, now) {
+		return nil
+	}
+	due := slices.DeleteFunc(slices.Clone(h.subs), func(s *Connection) bool { return !s.awaitsWake() || now.Before(s.wakeAfter) })
+	slices.SortStableFunc(due, func(a, b *Connection) int {
+		return cmp.Or(a.startRank()-b.startRank(), a.wakeAfter.Compare(b.wakeAfter))
+	})
 	var wakes []Wake
-	for _, s := range h.subs {
-		if s.awaitsWake() && !now.Before(s.wakeAfter) {
-			s.wakeAfter = now.Add(wakeAgain << s.wakes)
-			s.wakes++
-			wakes = append(wakes, Wake{Chat: s.chat, Attempt: s.wakes, standIn: s})
-		}
+	for _, s := range due[:min(len(due), startsAtOnce-len(h.started))] {
+		h.started[s] = now
+		s.wakeAfter = now.Add(wakeAgain << s.wakes)
+		s.wakes++
+		wakes = append(wakes, Wake{Chat: s.chat, Attempt: s.wakes, standIn: s})
 	}
 	return wakes
 }
 
-// FinishWake records whether the chat could be asked to start. A host can miss an open chat while it starts, so only
-// a second answer that the chat is closed counts: its session then stops reading and waits for someone to resume it.
+// startRank puts a chat with a standing subscription before finished workers, of which dozens may wait, and a chat its
+// host could not be asked about behind all others, or a few such chats would take every place again and again.
+func (s *Connection) startRank() int {
+	if s.isUnanswered {
+		return 2
+	}
+	if s.hasStandingSubscription() {
+		return 0
+	}
+	return 1
+}
+
+// FinishWake records what came of asking a chat to start. After any other error than the two named ones the chat may
+// have started all the same, so it counts as asked. A host can miss an open chat while it starts, so only a second
+// answer that the chat is closed counts: its session then stops reading and waits for someone to resume it.
 func (h *Hub) FinishWake(wake Wake, err error) {
 	s := wake.standIn
+	isClosed, isUnavailable := errors.Is(err, ErrChatClosed), errors.Is(err, ErrHostUnavailable)
 	h.mu.Lock()
+	now := h.now()
+	if isClosed || isUnavailable {
+		delete(h.started, s)
+	}
+	if isUnavailable {
+		h.unavailableAt = now
+	}
 	if s.closed {
 		h.mu.Unlock()
 		return
 	}
+	shown := s.deliveryError
 	s.deliveryError = ""
-	isClosed := errors.Is(err, ErrChatClosed)
 	if isClosed && s.seemsClosed {
 		s.chat = ""
 		h.mu.Unlock()
 		s.Close()
 		return
 	}
-	s.seemsClosed = isClosed
-	if isClosed {
-		s.wakes, s.wakeAfter = wake.Attempt-1, h.now().Add(closedAgain)
-	} else if err != nil {
+	s.seemsClosed, s.isUnanswered = isClosed, isUnavailable
+	// Dozens of finished workers would each show a problem whenever their host is not running.
+	if err != nil && !isClosed && s.hasStandingSubscription() {
 		s.deliveryError = err.Error()
-		s.wakes, s.wakeAfter = wake.Attempt-1, h.now().Add(wakeDelay)
 	}
+	if isClosed {
+		s.wakes, s.wakeAfter = wake.Attempt-1, now.Add(closedAgain)
+	} else if isUnavailable {
+		s.wakes, s.wakeAfter = wake.Attempt-1, now
+	}
+	// A change has every watched thread polled at once, and an unavailable host is asked every minute.
+	hasChanged := !isUnavailable || s.deliveryError != shown
 	h.mu.Unlock()
-	h.changed()
+	if hasChanged {
+		h.changed()
+	}
 }
