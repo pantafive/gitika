@@ -62,7 +62,13 @@ picture installed
 powershell -NoProfile -Command '(New-Object -ComObject WScript.Shell).SendKeys("{ENTER}")' # Finish, with Run Gitika checked
 sleep 8
 picture started
-powershell -NoProfile -Command 'Get-ChildItem "HKCU:\Control Panel\NotifyIconSettings" | Where-Object { (Get-ItemProperty $_.PSPath).ExecutablePath -like "*gitika*" } | ForEach-Object { Set-ItemProperty $_.PSPath IsPromoted 1; Get-ItemProperty $_.PSPath }'
+# Windows lists the bell some time after it was added.
+powershell -NoProfile -Command 'foreach ($try in 1..30) {
+  $bell = Get-ChildItem "HKCU:\Control Panel\NotifyIconSettings" | Where-Object { (Get-ItemProperty $_.PSPath).ExecutablePath -like "*gitika*" }
+  if ($bell) { break }
+  Start-Sleep 1
+}
+$bell | ForEach-Object { Set-ItemProperty $_.PSPath IsPromoted 1; Get-ItemProperty $_.PSPath }'
 "$app"
 sleep 3
 picture second-launch-opens-the-window
