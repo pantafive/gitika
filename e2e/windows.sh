@@ -89,6 +89,9 @@ for start in 1 2 3 4; do
   picture "count-$start"
   check "the bell shows the count after start $start" powershell -NoProfile -File "$(cygpath -m "$here/count.ps1")"
 done
+taskkill /F /IM gitika.exe
+sleep 1
+launch
 "$app"
 window connect
 reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' | grep -i gitika || failed=1
