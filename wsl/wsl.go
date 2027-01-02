@@ -109,7 +109,8 @@ type installed struct {
 
 // probe asks the person's shell as a terminal would start it, since many installers of node add it only there. A
 // Windows agent on the PATH is not one of this distribution. The home comes last and so stands for the whole answer.
-// Where Windows programs are turned off, one fails only after ten seconds.
+// Where Windows programs are turned off, one fails only after ten seconds. An interactive shell stops at once in the
+// background of its terminal, where timeout alone would put it.
 const probe = `
 ask='PATH="$HOME/.local/bin:$HOME/.claude/local:$PATH"
 here() { found=$(command -v "$1") && case $(wslpath -w "$found" 2>/dev/null) in [A-Za-z]:*) ;; *) echo "$found" ;; esac; }
@@ -121,7 +122,7 @@ echo "gitika:codex=$(here codex)"
 echo "gitika:codexHome=$CODEX_HOME"
 echo "gitika:home=$HOME"'
 if [ "$2" = own ]; then
-	GITIKA_ASK=$ask timeout -s KILL 10 "${SHELL:-/bin/sh}" -lic 'exec sh -c "$GITIKA_ASK"' </dev/null 2>/dev/null
+	GITIKA_ASK=$ask timeout --foreground -s KILL 10 "${SHELL:-/bin/sh}" -lic 'exec sh -c "$GITIKA_ASK"' </dev/null 2>/dev/null
 else
 	sh -c "$ask" </dev/null
 fi
