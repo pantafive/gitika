@@ -93,7 +93,8 @@ type place struct {
 }
 
 // probe asks the person's shell as a terminal would start it, since many installers of node add it only there. A
-// Windows agent on the PATH is not one of this distribution.
+// Windows agent on the PATH is not one of this distribution. Where Windows programs are turned off, one fails only after
+// ten seconds.
 const probe = `
 ask='PATH="$HOME/.local/bin:$HOME/.claude/local:$PATH"
 here() { found=$(command -v "$1") && case $(wslpath -w "$found" 2>/dev/null) in [A-Za-z]:*) ;; *) echo "$found" ;; esac; }
@@ -105,7 +106,7 @@ echo "gitika:claudeHome=${CLAUDE_CONFIG_DIR:-$HOME}"
 echo "gitika:codex=$(here codex)"
 echo "gitika:codexHome=${CODEX_HOME:-$HOME/.codex}"'
 GITIKA_ASK=$ask "${SHELL:-/bin/sh}" -lic 'exec sh -c "$GITIKA_ASK"' </dev/null 2>/dev/null
-program=$(wslpath -u "$1") && "$program" hook </dev/null >/dev/null 2>&1 && echo "gitika:starts=yes"
+program=$(wslpath -u "$1") && timeout 5 "$program" hook </dev/null >/dev/null 2>&1 && echo "gitika:starts=yes"
 echo "gitika:program=$program"
 `
 

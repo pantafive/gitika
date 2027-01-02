@@ -118,6 +118,7 @@ func (c *computer) add(name string, agents ...string) {
 	// A login shell of this computer would put its own programs first.
 	c.script(name, "shell", `exec sh -c "$2"`)
 	c.script(name, "gitika.exe", "exit 0")
+	c.script(name, "timeout", `shift; exec "$@"`) // macOS has none.
 	c.script(name, "wslpath", `case "$1$2" in -uC:*) echo "$HOME/bin/gitika.exe" ;; -w*/windows/*) echo 'C:\npm' ;; *) echo '\\wsl.localhost\x' ;; esac`)
 	for _, agent := range agents {
 		c.script(name, agent, `exec "`+self+`" `+filepath.Base(agent)+` "$@"`)
