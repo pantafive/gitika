@@ -134,6 +134,12 @@ wait $running
 : >"$pictures/forge.log"
 launch
 check "the token survives a restart" grep -q "GET /api/v3/notifications" "$pictures/forge.log"
+on_the_tray() { # <property>
+  gdbus call --session --dest "org.kde.StatusNotifierItem-$running-1" --object-path /StatusNotifierItem \
+    --method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierItem "$1"
+}
+counted() { on_the_tray ToolTip | grep "need.* you"; }
+check "the tray shows the count after a restart" counted
 if [ "$desktop" = XFCE ]; then # the bell in the default panel
   xdotool mousemove 1113 13 click 3 sleep 1
   picture tray-menu

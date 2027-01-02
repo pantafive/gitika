@@ -3,6 +3,7 @@ package desktop
 import (
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -24,6 +25,7 @@ type TrayIcons struct {
 }
 
 type Tray struct {
+	app        *application.App
 	systemTray *application.SystemTray
 	popover    *application.WebviewWindow
 	service    *Service
@@ -105,8 +107,8 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 		go systemTray.ShowWindow()
 	})
 
-	tray := &Tray{systemTray: systemTray, popover: popover, service: service, icons: icons, open: open, refresh: refresh, update: update, quit: quit}
-	tray.render()
+	tray := &Tray{app: app, systemTray: systemTray, popover: popover, service: service, icons: icons, open: open, refresh: refresh, update: update, quit: quit}
+	tray.show(service.State())
 	if runtime.GOOS == "linux" {
 		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 			if !hasTrayPanel() {
@@ -115,6 +117,16 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 		})
 	}
 	app.Event.On(EventInboxChanged, func(*application.CustomEvent) { tray.render() })
+	// What changed while the tray was starting is not on it yet.
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		for range 50 {
+			time.Sleep(100 * time.Millisecond)
+			if isTrayRunning() {
+				break
+			}
+		}
+		tray.render()
+	})
 	return tray
 }
 
@@ -136,6 +148,15 @@ func (t *Tray) render() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	state := t.service.State()
+	// Wails starts and removes the tray on the main thread, and a change in the middle of either can crash it.
+	application.InvokeSync(func() {
+		if t.app.Context().Err() == nil && isTrayRunning() {
+			t.show(state)
+		}
+	})
+}
+
+func (t *Tray) show(state State) {
 	// Every time, changed or not: Wails loses an icon that is set while the tray starts.
 	setTrayCount(t.systemTray, t.icons, state.Language, state.NeedsYou)
 	update := "tray.update"
