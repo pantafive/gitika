@@ -54,13 +54,6 @@ bell_escapes() {
 failed=0
 python "$here/forge.py" 18081 >"$pictures/forge.log" 2>&1 &
 python "$here/models.py" 18080 &
-# WSL welcomes its first distribution with a window, which would take the keys meant for the setup.
-reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss' /v OOBEComplete /t REG_DWORD /d 1 /f
-wsl.exe --install Ubuntu-24.04 --no-launch >"$pictures/wsl.log" 2>&1
-in_wsl() { wsl.exe -d Ubuntu-24.04 --cd '~' -e "$@"; }
-source=$(wsl.exe -d Ubuntu-24.04 -e wslpath -u "$(cygpath -w "$(realpath "$here")")")
-(in_wsl bash "$source/wsl.sh" && wsl.exe --terminate Ubuntu-24.04) >>"$pictures/wsl.log" 2>&1 &
-wsl=$!
 "$setup" &
 sleep 12
 picture installed
@@ -85,7 +78,14 @@ escapes quick-links 1
 escapes rule-editor 1
 escapes help-over-rule-editor 2
 escapes help 1
-check "WSL has agents" wait $wsl
+# Only now: what WSL starts takes the keyboard from the setup. Its welcome would cover the pictures.
+reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss' /v OOBEComplete /t REG_DWORD /d 1 /f
+wsl.exe --install Ubuntu-24.04 --no-launch >"$pictures/wsl.log" 2>&1
+in_wsl() { wsl.exe -d Ubuntu-24.04 --cd '~' -e "$@"; }
+source=$(wsl.exe -d Ubuntu-24.04 -e wslpath -u "$(cygpath -w "$(realpath "$here")")")
+in_wsl bash "$source/wsl.sh" >>"$pictures/wsl.log" 2>&1
+check "WSL has agents" [ $? = 0 ]
+wsl.exe --terminate Ubuntu-24.04
 # The agents there talk to the made-up models too, and this keeps the distribution running.
 in_wsl python3 "$source/models.py" 18080 &
 "$app"
