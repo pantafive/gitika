@@ -77,6 +77,21 @@ escapes quick-links 1
 escapes rule-editor 1
 escapes help-over-rule-editor 2
 escapes help 1
+# A start tells its news at once, in some starts before the bell is there.
+curl -s -X POST -d x "$forge/e2e/comment"
+"$app"
+window refresh
+sleep 4
+for start in 1 2 3 4; do
+  taskkill /F /IM gitika.exe
+  sleep 1
+  PATH=/usr/bin:/c/Windows/System32 launch # Without an agent to ask, no later news brings the count.
+  picture "count-$start"
+  check "the bell shows the count after start $start" powershell -NoProfile -File "$(cygpath -m "$here/count.ps1")"
+done
+taskkill /F /IM gitika.exe
+sleep 1
+launch
 "$app"
 window connect
 reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' | grep -i gitika || failed=1
