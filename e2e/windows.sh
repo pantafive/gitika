@@ -7,7 +7,7 @@ here=$(dirname "$0")
 forge=http://127.0.0.1:18081
 mkdir -p "$pictures"
 pictures=$(realpath "$pictures")
-export PYTHONIOENCODING=utf-8 MSYS2_ARG_CONV_EXCL='*'
+export PYTHONIOENCODING=utf-8 WSL_UTF8=1 MSYS2_ARG_CONV_EXCL='*'
 for root in HKCU HKLM; do
   reg add "$root\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments" /v gitika.exe /d --remote-debugging-port=9222 /f
 done
@@ -54,6 +54,8 @@ bell_escapes() {
 failed=0
 python "$here/forge.py" 18081 >"$pictures/forge.log" 2>&1 &
 python "$here/models.py" 18080 &
+# WSL welcomes its first distribution with a window, which would take the keys meant for the setup.
+reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss' /v OOBEComplete /t REG_DWORD /d 1 /f
 wsl.exe --install Ubuntu-24.04 --no-launch >"$pictures/wsl.log" 2>&1
 in_wsl() { wsl.exe -d Ubuntu-24.04 --cd '~' -e "$@"; }
 source=$(wsl.exe -d Ubuntu-24.04 -e wslpath -u "$(cygpath -w "$(realpath "$here")")")
