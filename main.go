@@ -404,7 +404,7 @@ func runHook(kind string, started time.Time, stateDirectory string, logger *slog
 	isAlive := func() bool { return claude <= 0 || process.IsRunning(claude) }
 	session, isInWSL := wsl.CurrentSession()
 	if isInWSL {
-		isAlive = wsl.IsAgentRunning
+		isAlive = session.IsAgentRunning
 	}
 	sessions := settings.NewAgentSessionFile(filepath.Join(stateDirectory, agentSessionsFileName))
 	code, err := agentmcp.RunHook(ctx, agentmcp.HookOptions{

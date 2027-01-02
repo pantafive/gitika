@@ -17,6 +17,7 @@ launch() { "$app" >>"$pictures/app.log" 2>&1 & sleep 8; }
 window() { node "$here/window.js" 9222 "$1" "$(cygpath -m "$pictures")" "$forge" || failed=1; }
 
 check() { local what=$1; shift; if "$@"; then echo "ok: $what"; else echo "FAILED: $what"; failed=1; fi; }
+gone() { ! "$@" | grep -i gitika; }
 # The keys come from the system: those of the debugging port reach the page past the window, which may take them first.
 click() { powershell -NoProfile -File "$(cygpath -m "$here/click.ps1")" "$1" "$2"; }
 key() { powershell -NoProfile -Command "(New-Object -ComObject WScript.Shell).SendKeys('$1')"; sleep 1; }
@@ -112,6 +113,9 @@ RESTART="powershell -NoProfile -File $(cygpath -m "$here/restart.ps1")" \
   python "$here/claude.py" 18081 "$(cygpath -m "$pictures")/claude-wsl.jsonl" "${inside[@]}" claude || failed=1
 wait $second || failed=1
 python "$here/codex.py" 18081 "$(cygpath -m "$pictures")/codex-wsl.jsonl" "${inside[@]}" codex || failed=1
+sleep 15
+check "nothing of the ended sessions runs on" gone powershell -NoProfile -Command \
+  "Get-CimInstance Win32_Process -Filter \"Name='gitika.exe'\" | Where-Object CommandLine -match ' (mcp|hook)' | ForEach-Object CommandLine"
 
 sleep 600 | "$app" mcp >/dev/null & # An agent keeps the program open while it is replaced.
 "$app"
@@ -134,7 +138,6 @@ for _ in $(seq 60); do runs && break; done
 sleep 600 | "$app" mcp >/dev/null &
 sleep 30
 picture removed
-gone() { ! "$@" | grep -i gitika; }
 check "the program is gone" gone find "$LOCALAPPDATA/Programs" -iname '*gitika*'
 check "the app ended" gone tasklist
 check "Claude Code has no hook of it" gone cat ~/.claude/settings.json

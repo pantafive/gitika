@@ -2,6 +2,8 @@ package wsl
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"slices"
@@ -60,9 +62,16 @@ func (s Session) Command(ctx context.Context, directory string, arguments ...str
 	return s.command(ctx, slices.Concat(words, arguments)...)
 }
 
-// IsAgentRunning reports whether the agent still reads what this program prints, which an empty line tells. Windows does
-// not end a program that has windows with the Linux process that started it, and cannot ask after that process.
-func IsAgentRunning() bool {
-	_, err := os.Stdout.WriteString("\n")
-	return err == nil
+// IsAgentRunning looks for the agent's process among the distribution's files, because this program outlives the Linux
+// process that started it and often is not told of its end. Looking could start a stopped distribution, so it comes after
+// printing, which fails once the distribution stopped.
+func (s Session) IsAgentRunning() bool {
+	if _, err := os.Stdout.WriteString("\n"); err != nil {
+		return false
+	}
+	if s.Process <= 0 {
+		return true
+	}
+	_, err := os.Stat(`\\wsl.localhost\` + s.Distribution + `\proc\` + strconv.Itoa(s.Process))
+	return !errors.Is(err, fs.ErrNotExist)
 }
