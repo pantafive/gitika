@@ -161,3 +161,26 @@ func TestSyncContextReportsDiscoveryFailureAndKeepsTheConnection(t *testing.T) {
 	assert.Equal(t, agentwire.OpWatch, app.answer(t, agentwire.Response{Topics: []watch.WatchedTopic{rocket}}).Op)
 	require.False(t, s.toolResult(2).IsError)
 }
+
+func TestSyncContextTakesTheFolderAsTheSystemOfTheSessionNamesIt(t *testing.T) {
+	const folder = "/home/jane/with a space"
+	var asked atomic.Pointer[string]
+	s := startSessionWith(t, true, func(options *agentmcp.Options) {
+		options.Host = "Ubuntu"
+		options.Repository = &codex.Repository{Now: time.Now, Run: func(_ context.Context, directory string, arguments ...string) ([]byte, error) {
+			asked.Store(&directory)
+			if arguments[0] == "git" {
+				return []byte(folder + "\nvalve\n"), nil
+			}
+			return []byte(`[{"url":"` + rocketURL + `"}]`), nil
+		}}
+	})
+
+	s.callTool(1, "sync_context", map[string]any{"cwd": folder})
+	app := s.connection()
+	app.answer(t, pauseResponse(false))
+	app.answer(t, agentwire.Response{Topics: []watch.WatchedTopic{rocket}})
+
+	assert.Equal(t, text("Automatically watching "+rocketURL+"."), s.toolResult(1))
+	assert.Equal(t, folder, *asked.Load())
+}

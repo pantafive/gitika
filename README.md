@@ -114,7 +114,7 @@ Settings → **AI agents** → **Codex** → **Connect** registers the same MCP 
 
 ### Agents inside WSL
 
-On Windows the same two rows also cover the Claude Code and Codex inside WSL: **Connect** and **Disconnect** act on Windows and on every distribution that runs at that moment, for its default user. Gitika never starts a distribution to look for agents, so open it first; Settings looks again each time you open it. The agents start the Windows program themselves and nothing listens on the network, so WSL has to be allowed to start Windows programs and to see the Windows drives, as it is unless `/etc/wsl.conf` turns that off.
+On Windows the same two rows also cover the Claude Code and Codex inside WSL: **Connect** and **Disconnect** act on Windows and on every distribution that runs at that moment, for its default user. Gitika never starts a distribution to look for agents, so open it first; Settings looks again each time you open it. A `CODEX_HOME` or `CLAUDE_CONFIG_DIR` set in the start files of your shell there is kept to, and **Disconnect** also cleans the folder one named before. The agents start the Windows program themselves and nothing listens on the network, so WSL has to be allowed to start Windows programs and to see the Windows drives, as it is unless `/etc/wsl.conf` turns that off.
 
 ## Updating
 

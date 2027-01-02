@@ -76,7 +76,12 @@ func (c *CLI) Registration(ctx context.Context) (Registration, error) {
 	if err != nil {
 		return Registration{}, fmt.Errorf("claude mcp get: %w", err)
 	}
-	return parseRegistration(string(output)), nil
+	registration := parseRegistration(string(output))
+	// A server of another kind has a URL. Any other answer without these got lost, which must not read as no server.
+	if registration.Scope == "" || (registration.Command == "" && !strings.Contains(string(output), "URL:")) {
+		return Registration{}, fmt.Errorf("claude mcp get: cannot read its answer %q", output)
+	}
+	return registration, nil
 }
 
 // isServerAbsent reads the configuration itself: claude mcp get exits alike for every failure, and what it prints of a

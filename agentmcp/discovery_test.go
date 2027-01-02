@@ -142,3 +142,22 @@ func TestBugDiscoveryResumesAfterRemoteIsAdded(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"https://github.com/octo-org/rocket/pull/12"}, urls)
 }
+
+func TestANoticeOfWSLDoesNotHideThatABranchHasNoCommit(t *testing.T) {
+	directory := t.TempDir()
+	isolateGit(t, directory)
+	gitProbe(t, directory, "init", "--quiet", "--template=")
+	repository := codex.Repository{
+		Run: func(ctx context.Context, directory string, arguments ...string) ([]byte, error) {
+			noisy := append([]string{"sh", "-c", `echo "wsl: Failed to translate 'E:\tools'" >&2; exec "$@"`, "sh"}, arguments...)
+			return runRepositoryCommand(ctx, commandHere, directory, noisy...)
+		},
+		Now: time.Now, Interval: time.Minute,
+	}
+
+	for _, folder := range []string{directory, t.TempDir()} {
+		urls, err := repository.Discover(t.Context(), folder)
+		require.NoError(t, err)
+		assert.Empty(t, urls)
+	}
+}

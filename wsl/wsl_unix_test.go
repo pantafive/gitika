@@ -4,6 +4,7 @@ package wsl_test
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,7 +14,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,7 +38,11 @@ func TestMain(m *testing.M) {
 
 func fakeAgent(name string, arguments []string) {
 	home := os.Getenv("HOME")
+	codexHome := cmp.Or(os.Getenv("CODEX_HOME"), filepath.Join(home, ".codex"))
 	server := filepath.Join(home, name+"-server.json")
+	if folder := os.Getenv(map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}[name]); folder != "" {
+		server = filepath.Join(folder, name+"-server.json")
+	}
 	arguments = slices.DeleteFunc(arguments, func(word string) bool { return word == "--bare" })
 	switch strings.Join(arguments[:min(2, len(arguments))], " ") {
 	case "mcp add":
@@ -62,7 +69,7 @@ func fakeAgent(name string, arguments []string) {
 				Hooks []struct{ Command string } `json:"hooks"`
 			} `json:"hooks"`
 		}
-		data, _ := os.ReadFile(filepath.Join(home, ".codex", "hooks.json"))
+		data, _ := os.ReadFile(filepath.Join(codexHome, "hooks.json"))
 		_ = json.Unmarshal(data, &file)
 		var hooks []codex.HookState
 		for event, listed := range map[string]string{"UserPromptSubmit": "userPromptSubmit", "Stop": "stop"} {
@@ -90,8 +97,11 @@ type computer struct {
 	root       string
 	registered []string
 	running    []string
-	calls      int
-	started    []string
+	// hangs is the word whose commands never answer, loses the one whose answers get lost.
+	hangs, loses string
+	lock         sync.Mutex
+	calls        int
+	started      []string
 }
 
 func newComputer(t *testing.T) *computer {
@@ -114,7 +124,7 @@ func (c *computer) add(name string, agents ...string) {
 	// A login shell of this computer would put its own programs first.
 	c.script(name, "shell", `exec sh -c "$2"`)
 	c.script(name, "gitika.exe", "exit 0")
-	c.script(name, "timeout", `shift; exec "$@"`) // macOS has none.
+	c.script(name, "timeout", `[ "$1" != -s ] || shift 2; shift; exec "$@"`) // macOS has none.
 	c.script(name, "wslpath", `case "$1$2" in -uC:*) echo "$HOME/bin/gitika.exe" ;; -w*/windows/*) echo 'C:\npm' ;; *) echo '\\wsl.localhost\x' ;; esac`)
 	for _, agent := range agents {
 		c.script(name, agent, `exec "`+self+`" `+filepath.Base(agent)+` "$@"`)
@@ -129,7 +139,21 @@ func (c *computer) script(name, program, text string) {
 }
 
 func (c *computer) command(ctx context.Context, arguments ...string) *exec.Cmd {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+	cmd := c.answer(ctx, arguments)
+	cmd.WaitDelay = time.Second
+	return cmd
+}
+
+func (c *computer) answer(ctx context.Context, arguments []string) *exec.Cmd {
 	c.calls++
+	if c.hangs != "" && slices.ContainsFunc(arguments, func(word string) bool { return strings.Contains(word, c.hangs) }) {
+		return exec.CommandContext(ctx, "sleep", "60")
+	}
+	if c.loses != "" && slices.ContainsFunc(arguments, func(word string) bool { return strings.Contains(word, c.loses) }) {
+		return exec.CommandContext(ctx, "true")
+	}
 	if arguments[0] == "--list" {
 		if len(c.running) == 0 {
 			return exec.CommandContext(ctx, "false")
@@ -144,7 +168,16 @@ func (c *computer) command(ctx context.Context, arguments ...string) *exec.Cmd {
 	assert.Equal(c.t, []string{"-d", name, "--cd", "~", "-e"}, arguments[:5])
 	home := c.home(name)
 	environment := []string{"-i", "HOME=" + home, "SHELL=" + filepath.Join(home, "bin", "shell"), "PATH=" + filepath.Join(home, "bin") + ":" + filepath.Join(home, "bin", "windows") + ":/usr/bin:/bin"}
-	return exec.CommandContext(ctx, "env", slices.Concat(environment, arguments[5:])...)
+	// WSL itself writes to stderr of any program it starts.
+	notice := []string{"-c", `echo "wsl: Failed to translate 'E:\tools'" >&2; exec env "$@"`, "sh"}
+	return exec.CommandContext(ctx, "sh", slices.Concat(notice, environment, arguments[5:])...)
+}
+
+func (c *computer) remembered() []wsl.Connection {
+	c.t.Helper()
+	connections, err := c.known().Load()
+	require.NoError(c.t, err)
+	return connections
 }
 
 func (c *computer) system() *wsl.System {
@@ -206,7 +239,7 @@ func TestClaudeCodeConnectsInEveryDistributionThatRuns(t *testing.T) {
 
 	assert.Equal(t, claudecode.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, agent.Status(t.Context()))
 	program := c.home("Ubuntu") + "/bin/gitika.exe"
-	handedOn := `WSLENV="$WSLENV:GITIKA_WSL:GITIKA_PATH:CLAUDE_PID:CLAUDE_CODE_SESSION_ID:USER" ` + program
+	handedOn := `WSLENV="$WSLENV:GITIKA_WSL:GITIKA_PATH:CLAUDE_PID:CLAUDE_CODE_SESSION_ID" ` + program
 	var server []string
 	require.NoError(t, json.Unmarshal([]byte(read(t, c.home("Ubuntu")+"/claude-server.json")), &server))
 	assert.Equal(t, []string{"sh", "-c", `exec env CLAUDE_PID=$PPID GITIKA_PATH="$PATH" GITIKA_WSL=Ubuntu ` + handedOn + " mcp"}, server)
@@ -240,9 +273,7 @@ func TestSettingsInADistributionAreKept(t *testing.T) {
 	require.NoError(t, agent.Disconnect(t.Context()))
 	assert.JSONEq(t, own, read(t, dotfile))
 	assert.NoFileExists(t, c.home("Ubuntu")+"/claude-server.json")
-	known, err := c.known().Load()
-	require.NoError(t, err)
-	assert.Empty(t, known)
+	assert.Empty(t, c.remembered())
 	files, err := os.ReadDir(filepath.Dir(dotfile))
 	require.NoError(t, err)
 	assert.Len(t, files, 1)
@@ -351,7 +382,7 @@ func TestAHookStartsNothingOnceGitikaIsGone(t *testing.T) {
 	run := exec.CommandContext(t.Context(), "sh", "-c", hook)
 	output, err := run.Output()
 	require.ErrorContains(t, err, "exit status 2")
-	assert.Equal(t, "Ubuntu hook stop :GITIKA_WSL:GITIKA_PATH:CLAUDE_PID:CLAUDE_CODE_SESSION_ID:USER\n", string(output))
+	assert.Equal(t, "Ubuntu hook stop :GITIKA_WSL:GITIKA_PATH:CLAUDE_PID:CLAUDE_CODE_SESSION_ID\n", string(output))
 
 	require.NoError(t, os.Remove(c.home("Ubuntu")+"/bin/gitika.exe"))
 	require.NoError(t, exec.CommandContext(t.Context(), "sh", "-c", hook).Run())
@@ -369,4 +400,145 @@ func TestAWriteThatIsCutShortKeepsTheSettings(t *testing.T) {
 	files, err := os.ReadDir(filepath.Dir(file))
 	require.NoError(t, err)
 	assert.Len(t, files, 1)
+}
+
+func TestTheFoldersAPersonSetForTheirAgentsHoldUntilRemoval(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude", "codex")
+	own := `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]}}`
+	claudeSettings := c.write("Ubuntu", "claude set/settings.json", own)
+	codexHooks := c.write("Ubuntu", "codex set/hooks.json", own)
+	c.script("Ubuntu", "shell", `export CLAUDE_CONFIG_DIR="$HOME/claude set" CODEX_HOME="$HOME/codex set"; exec sh -c "$2"`)
+
+	require.NoError(t, c.claudeCode().Connect(t.Context()))
+	require.NoError(t, c.codex().Connect(t.Context()))
+
+	assert.Equal(t, claudecode.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, c.claudeCode().Status(t.Context()))
+	assert.Equal(t, codex.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, c.codex().Status(t.Context()))
+	assert.Contains(t, read(t, claudeSettings), "hook stop")
+	assert.Contains(t, read(t, codexHooks), "hook codex-stop")
+	assert.NoDirExists(t, c.home("Ubuntu")+"/.claude")
+	assert.NoDirExists(t, c.home("Ubuntu")+"/.codex")
+
+	c.script("Ubuntu", "shell", `exec sh -c "$2"`)
+	require.NoError(t, c.claudeCode().Disconnect(t.Context()))
+	require.NoError(t, c.codex().Disconnect(t.Context()))
+
+	assert.JSONEq(t, own, read(t, claudeSettings))
+	assert.JSONEq(t, own, read(t, codexHooks))
+	assert.NoFileExists(t, filepath.Dir(claudeSettings)+"/claude-server.json")
+	assert.NoFileExists(t, filepath.Dir(codexHooks)+"/codex-server.json")
+	assert.Empty(t, c.remembered())
+}
+
+func TestAFolderThatIsGoneTookTheConnectionAlong(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "codex")
+	c.write("Ubuntu", "set/hooks.json", "{}")
+	c.script("Ubuntu", "shell", `export CODEX_HOME="$HOME/set"; exec sh -c "$2"`)
+	require.NoError(t, c.codex().Connect(t.Context()))
+	require.NoError(t, os.RemoveAll(c.home("Ubuntu")+"/set"))
+
+	require.NoError(t, c.codex().Disconnect(t.Context()))
+
+	assert.NoDirExists(t, c.home("Ubuntu")+"/set")
+	assert.Empty(t, c.remembered())
+}
+
+func TestALostAnswerIsNotAMissingFile(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude")
+	file := c.write("Ubuntu", ".claude/settings.json", `{"model":"opus"}`)
+	c.loses = "cat"
+
+	require.ErrorContains(t, c.claudeCode().Connect(t.Context()), "answer is incomplete")
+
+	assert.JSONEq(t, `{"model":"opus"}`, read(t, file))
+}
+
+func TestALostAnswerAboutTheServerKeepsTheConnection(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude")
+	require.NoError(t, c.claudeCode().Connect(t.Context()))
+	c.loses = "get"
+
+	require.ErrorContains(t, c.claudeCode().Disconnect(t.Context()), "cannot read its answer")
+
+	assert.Len(t, c.remembered(), 1)
+}
+
+func TestAnAgentThatCannotBeLookedForStaysConnected(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "late/claude")
+	c.script("Ubuntu", "shell", `PATH="$HOME/bin/late:$PATH"; exec sh -c "$2"`)
+	require.NoError(t, c.claudeCode().Connect(t.Context()))
+	c.script("Ubuntu", "shell", "exit 1")
+
+	require.ErrorContains(t, c.claudeCode().Disconnect(t.Context()), "Ubuntu does not answer")
+
+	assert.Len(t, c.remembered(), 1)
+}
+
+func TestAConnectionThatFailsHalfwayCanBeRemoved(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude")
+	c.loses = "cat"
+	require.Error(t, c.claudeCode().Connect(t.Context()))
+	assert.Len(t, c.remembered(), 1)
+	c.loses, c.running = "", nil
+
+	require.NoError(t, c.claudeCode().Disconnect(t.Context()))
+
+	assert.Equal(t, []string{"Ubuntu"}, c.started)
+	assert.Empty(t, c.remembered())
+}
+
+func TestPlainShAnswersForAShellThatDoesNot(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude")
+	c.script("Ubuntu", "shell", "exit 0")
+
+	require.NoError(t, c.claudeCode().Connect(t.Context()))
+
+	assert.FileExists(t, c.home("Ubuntu")+"/claude-server.json")
+}
+
+func TestAFileThatHangsEndsWithTheAction(t *testing.T) {
+	t.Parallel()
+	c := newComputer(t)
+	c.add("Ubuntu", "claude")
+	c.hangs = "cat"
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	started := time.Now()
+
+	require.Error(t, c.claudeCode().Connect(ctx))
+
+	assert.Less(t, time.Since(started), 10*time.Second)
+}
+
+type someClaude struct{ claudecode.Installer }
+
+func (someClaude) Registration(context.Context) (claudecode.Registration, error) {
+	return claudecode.Registration{}, nil
+}
+
+func TestTheAgentOnWindowsDoesNotWaitForWSLThatHangs(t *testing.T) {
+	t.Parallel()
+	for name, hangs := range map[string]string{"WSL itself": "--list", "a distribution": "-s", "a file": "cat"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newComputer(t)
+			c.add("Ubuntu", "claude")
+			c.hangs = hangs
+			agent := c.system().ClaudeCode(claudecode.NewSetup(claudecode.SetupOptions{
+				CLI: someClaude{}, Settings: claudecode.NewSettingsFile(c.home("windows")), Executable: "gitika.exe", GOOS: "windows", Logger: slog.New(slog.DiscardHandler),
+			}))
+			started := time.Now()
+
+			assert.Equal(t, claudecode.Status{IsInstalled: true}, agent.Status(t.Context()))
+
+			assert.Less(t, time.Since(started), 12*time.Second)
+		})
+	}
 }

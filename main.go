@@ -116,6 +116,7 @@ func main() {
 	}
 	agentSocket := filepath.Join(configDirectory, appDirectory, agentSocketName)
 	sessionsDirectory := filepath.Join(configDirectory, appDirectory, sessionsDirectoryName)
+	inWSL := wsl.NewSystem(settings.NewStateFile[wsl.Connection](filepath.Join(configDirectory, appDirectory, "wsl.json"), "connected WSL distributions"), logger)
 	// `gitika hook <kind>` is an agent's hook: a prompt marks the session busy and Stop marks it idle. Claude Code's
 	// asynchronous Stop hook then waits and wakes the session with Gitika events; for Codex the app queues them,
 	// and the prompt hook hands over the Hidden ones. Any other kind, a bare `gitika hook` included, stays quiet
@@ -125,11 +126,11 @@ func main() {
 		if len(os.Args) > 2 {
 			kind = os.Args[2]
 		}
-		os.Exit(runHook(kind, started, filepath.Join(configDirectory, appDirectory), logger))
+		os.Exit(runHook(kind, started, filepath.Join(configDirectory, appDirectory), inWSL, logger))
 	}
 	// `gitika mcp` is the stdio server a coding agent launches; it must not start the tray app.
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
-		if err := runAgentServer(agentSocket, logger); err != nil {
+		if err := runAgentServer(agentSocket, inWSL, logger); err != nil {
 			logger.Error("agent server stopped", "error", err)
 			os.Exit(1)
 		}
@@ -149,7 +150,7 @@ func main() {
 
 	directories := toolDirectories(runtime.GOOS)
 	codexCLI := codex.NewCLI(runtime.GOOS, home, os.Getenv, codex.ExecRunner(home, directories...), codex.ExecTalker(home, directories...))
-	inWSL := wsl.NewSystem(executable, settings.NewStateFile[wsl.Connection](filepath.Join(configDirectory, appDirectory, "wsl.json"), "connected WSL distributions"), logger)
+	inWSL.Executable = executable
 	claudeCodeSetup, codexSetup := agentSetups(codexCLI, inWSL, home, executable, logger)
 	// `gitika disconnect` is what an uninstaller runs, so that no agent calls a program that is gone.
 	if len(os.Args) > 1 && os.Args[1] == "disconnect" {
@@ -364,11 +365,15 @@ func signInMethods(httpClient *http.Client) (map[forge.Kind]signin.Flow, map[for
 	return flows, refreshers
 }
 
-func runAgentServer(socketPath string, logger *slog.Logger) error {
+func runAgentServer(socketPath string, inWSL *wsl.System, logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	options := agentmcp.LocalOptions{SocketPath: socketPath, Chat: sessionHost.ChatOf(ctx, os.Getppid()), Log: logger}
-	if session, ok := wsl.CurrentSession(); ok {
+	session, isInWSL, err := inWSL.CurrentSession()
+	if err != nil {
+		return err
+	}
+	if isInWSL {
 		options.Host, options.Process, options.Command = session.Distribution, session.Process, session.Command
 	}
 	return agentmcp.RunLocal(ctx, options)
@@ -398,13 +403,17 @@ func gitHubCLILogins(cli *github.CLI) func(context.Context) ([]desktop.GitHubCLI
 	}
 }
 
-func runHook(kind string, started time.Time, stateDirectory string, logger *slog.Logger) int {
+func runHook(kind string, started time.Time, stateDirectory string, inWSL *wsl.System, logger *slog.Logger) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// Claude Code names the process that runs its hooks and the MCP server, which outlives a /clear.
 	claude, _ := strconv.Atoi(os.Getenv("CLAUDE_PID"))
 	isAlive := func() bool { return claude <= 0 || process.IsRunning(claude) }
-	session, isInWSL := wsl.CurrentSession()
+	session, isInWSL, err := inWSL.CurrentSession()
+	if err != nil {
+		logger.Error("hook of an unknown distribution", "error", err)
+		return agentmcp.HookQuiet
+	}
 	if isInWSL {
 		isAlive = session.IsAgentRunning
 	}

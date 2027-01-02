@@ -68,11 +68,10 @@ func runRepositoryCommand(ctx context.Context, command func(ctx context.Context,
 	started.Stderr = &problems
 	output, err := started.Output()
 	if err != nil {
-		output = append(output, problems.Bytes()...)
 		if cause := ctx.Err(); cause != nil {
 			err = cause
 		}
-		if detail := strings.TrimSpace(string(output)); detail != "" {
+		if detail := strings.TrimSpace(string(output) + problems.String()); detail != "" {
 			return output, fmt.Errorf("repository command: %w: %s", err, redact.Secrets(detail))
 		}
 		return output, fmt.Errorf("repository command: %w", err)

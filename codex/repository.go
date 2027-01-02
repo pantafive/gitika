@@ -12,7 +12,8 @@ import (
 )
 
 type Repository struct {
-	// Run preserves command output on failure so Git's normal no-branch outcomes remain distinguishable.
+	// Run answers with stdout also on failure, and its error says what the command printed, so Git's normal no-branch
+	// outcomes remain distinguishable.
 	Run      func(context.Context, string, ...string) ([]byte, error)
 	Now      func() time.Time
 	Interval time.Duration
@@ -82,13 +83,13 @@ func noBranch(output []byte, err error) bool {
 	if !errors.As(err, &failure) {
 		return false
 	}
-	diagnostic := strings.TrimSpace(string(output))
+	root := strings.TrimSpace(string(output))
 	switch failure.ExitCode() {
 	case 1:
 		// --verify --quiet prints only the worktree root when HEAD has no commit.
-		return diagnostic != "" && !strings.Contains(diagnostic, "\n")
+		return root != "" && !strings.Contains(root, "\n")
 	case 128:
-		return strings.HasPrefix(diagnostic, "fatal: not a git repository (or any")
+		return strings.Contains(err.Error(), "fatal: not a git repository (or any")
 	default:
 		return false
 	}

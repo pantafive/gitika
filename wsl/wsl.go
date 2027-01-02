@@ -24,13 +24,19 @@ import (
 	"github.com/pantafive/gitika/settings"
 )
 
-// WSL or a distribution that does not answer must not hold up the others or the window.
-const answerTimeout = 20 * time.Second
+const (
+	// answerTimeout is for a distribution, which may have to start and runs the person's own shell.
+	answerTimeout = 20 * time.Second
+	// patience is how long WSL itself may take, and how long the agents on Windows wait for those inside.
+	patience = 5 * time.Second
+)
 
 // Connection is an agent that Gitika is connected to in a distribution.
 type Connection struct {
 	Distribution string `json:"distribution"`
 	Agent        string `json:"agent"`
+	// Home is the folder the person had set for the agent's settings then, empty for its usual one.
+	Home string `json:"home,omitempty"`
 }
 
 // System is the WSL of this computer.
@@ -48,8 +54,8 @@ type System struct {
 	saves sync.Mutex
 }
 
-func NewSystem(executable string, connections *settings.StateFile[Connection], logger *slog.Logger) *System {
-	return &System{Registered: registered, Command: command, Executable: executable, Connections: connections, Logger: logger}
+func NewSystem(connections *settings.StateFile[Connection], logger *slog.Logger) *System {
+	return &System{Registered: registered, Command: command, Connections: connections, Logger: logger}
 }
 
 func command(ctx context.Context, arguments ...string) *exec.Cmd {
@@ -65,7 +71,7 @@ func (s *System) running(ctx context.Context) []string {
 	if len(all) == 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, answerTimeout)
+	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
 	// It fails when none runs.
 	output, err := s.Command(ctx, "--list", "--running", "--quiet").Output()
@@ -81,47 +87,79 @@ func (s *System) running(ctx context.Context) []string {
 type place struct {
 	system       *System
 	distribution string
+	// ctx ends with the action the look was for, files included: whoever reads and writes those knows no time limit.
+	ctx context.Context
 	// path is the PATH of the person's own shell, where version managers add theirs.
 	path string
 	home string
 	// program is Gitika's own there, empty where no Windows program starts.
-	program            string
-	claude, claudeHome string
-	codex, codexHome   string
+	program       string
+	claude, codex installed
+	// isGuess means the person's shell did not answer, so an agent not found may be there all the same.
+	isGuess bool
+}
+
+// installed is an agent of a distribution.
+type installed struct {
+	// program is empty when there is none.
+	program string
+	// home is as in Connection.
+	home string
 }
 
 // probe asks the person's shell as a terminal would start it, since many installers of node add it only there. A
-// Windows agent on the PATH is not one of this distribution. Where Windows programs are turned off, one fails only after
-// ten seconds.
+// Windows agent on the PATH is not one of this distribution. The home comes last and so stands for the whole answer.
+// Where Windows programs are turned off, one fails only after ten seconds.
 const probe = `
 ask='PATH="$HOME/.local/bin:$HOME/.claude/local:$PATH"
 here() { found=$(command -v "$1") && case $(wslpath -w "$found" 2>/dev/null) in [A-Za-z]:*) ;; *) echo "$found" ;; esac; }
 echo
 echo "gitika:path=$PATH"
-echo "gitika:home=$HOME"
 echo "gitika:claude=$(here claude)"
-echo "gitika:claudeHome=${CLAUDE_CONFIG_DIR:-$HOME}"
+echo "gitika:claudeHome=$CLAUDE_CONFIG_DIR"
 echo "gitika:codex=$(here codex)"
-echo "gitika:codexHome=${CODEX_HOME:-$HOME/.codex}"'
-GITIKA_ASK=$ask "${SHELL:-/bin/sh}" -lic 'exec sh -c "$GITIKA_ASK"' </dev/null 2>/dev/null
+echo "gitika:codexHome=$CODEX_HOME"
+echo "gitika:home=$HOME"'
+if [ "$2" = own ]; then
+	GITIKA_ASK=$ask timeout -s KILL 10 "${SHELL:-/bin/sh}" -lic 'exec sh -c "$GITIKA_ASK"' </dev/null 2>/dev/null
+else
+	sh -c "$ask" </dev/null
+fi
 if program=$(wslpath -u "$1") && timeout 5 "$program" hook </dev/null >/dev/null 2>&1; then
 	echo "gitika:program=$program"
 fi
 `
 
 func (s *System) look(ctx context.Context, distribution string) (*place, error) {
-	ctx, cancel := context.WithTimeout(ctx, answerTimeout)
+	if !slices.Contains(s.Registered(), distribution) {
+		return nil, fmt.Errorf("WSL has no distribution %q", distribution)
+	}
+	limited, cancel := context.WithTimeout(ctx, answerTimeout)
 	defer cancel()
-	cmd := s.Command(ctx, "-d", distribution, "--cd", "~", "-e", "sh", "-s", "--", s.Executable)
-	cmd.Stdin = strings.NewReader(probe)
-	output, err := cmd.Output()
+	p, err := s.ask(limited, distribution, "own")
+	if err == nil && p.home == "" {
+		// Its start files may hand over to another shell.
+		p, err = s.ask(limited, distribution, "plain")
+		p.isGuess = true
+	}
+	if err == nil && p.home == "" {
+		err = errors.New("no answer")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("looking for agents in %s: %w", distribution, err)
 	}
+	p.ctx = ctx
+	return p, nil
+}
+
+func (s *System) ask(ctx context.Context, distribution, shell string) (*place, error) {
 	p := &place{system: s, distribution: distribution}
+	cmd := s.Command(ctx, "-d", distribution, "--cd", "~", "-e", "sh", "-s", "--", s.Executable, shell)
+	cmd.Stdin = strings.NewReader(probe)
+	output, err := cmd.Output()
 	values := map[string]*string{
-		"path": &p.path, "home": &p.home, "program": &p.program, "claude": &p.claude, "claudeHome": &p.claudeHome,
-		"codex": &p.codex, "codexHome": &p.codexHome,
+		"path": &p.path, "home": &p.home, "program": &p.program, "claude": &p.claude.program, "claudeHome": &p.claude.home,
+		"codex": &p.codex.program, "codexHome": &p.codex.home,
 	}
 	for line := range strings.Lines(string(output)) {
 		key, value, _ := strings.Cut(strings.TrimPrefix(strings.TrimRight(line, "\r\n"), "gitika:"), "=")
@@ -129,10 +167,7 @@ func (s *System) look(ctx context.Context, distribution string) (*place, error) 
 			*target = value
 		}
 	}
-	if p.home == "" {
-		return nil, fmt.Errorf("looking for agents in %s: its shell did not answer", distribution)
-	}
-	return p, nil
+	return p, err
 }
 
 // places looks into distributions at once. One that does not answer is left out: it may be stopping, and the person has
@@ -154,18 +189,12 @@ func (s *System) places(ctx context.Context, distributions []string) []*place {
 	return slices.DeleteFunc(found, func(place *place) bool { return place == nil })
 }
 
-func (s *System) connected(agent string) []string {
+func (s *System) connected(agent string) []Connection {
 	connections, err := s.Connections.Load()
 	if err != nil {
 		s.Logger.Warn("connected WSL distributions forgotten", "error", err)
 	}
-	var distributions []string
-	for _, connection := range connections {
-		if connection.Agent == agent {
-			distributions = append(distributions, connection.Distribution)
-		}
-	}
-	return distributions
+	return slices.DeleteFunc(connections, func(c Connection) bool { return c.Agent != agent })
 }
 
 func (s *System) remember(connection Connection, isConnected bool) error {
@@ -185,26 +214,49 @@ func (s *System) remember(connection Connection, isConnected bool) error {
 }
 
 func (p *place) command(ctx context.Context, name string, arguments ...string) *exec.Cmd {
-	return p.system.Command(ctx, append([]string{"-d", p.distribution, "--cd", "~", "-e", "env", "PATH=" + p.path, name}, arguments...)...)
+	words := []string{"-d", p.distribution, "--cd", "~", "-e", "env", "-u", "CLAUDE_CONFIG_DIR", "-u", "CODEX_HOME", "PATH=" + p.path}
+	if p.claude.home != "" {
+		words = append(words, "CLAUDE_CONFIG_DIR="+p.claude.home)
+	}
+	if p.codex.home != "" {
+		words = append(words, "CODEX_HOME="+p.codex.home)
+	}
+	return p.system.Command(ctx, slices.Concat(words, []string{name}, arguments)...)
 }
 
+// run answers with what the program printed for its caller. WSL adds notices of its own to stderr, so that is read only
+// of a program that failed.
 func (p *place) run(ctx context.Context, name string, arguments ...string) ([]byte, error) {
-	output, err := p.command(ctx, name, arguments...).CombinedOutput()
-	if err != nil {
-		return output, fmt.Errorf("%s: %w: %s", path.Base(name), err, redact.Secrets(strings.TrimSpace(string(output))))
+	output, err := p.command(ctx, name, arguments...).Output()
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		output = append(output, exit.Stderr...)
+		err = fmt.Errorf("%s: %w: %s", path.Base(name), err, redact.Secrets(strings.TrimSpace(string(output))))
 	}
-	return output, nil
+	return output, err
 }
 
 // The disk of a distribution is read and written by its own programs: through its network folder Windows would lose the
-// permissions and follow no link.
+// permissions and follow no link. An answer that got lost must not pass for a missing or an empty file, which the caller
+// would fill.
 func (p *place) ReadFile(name string) ([]byte, error) {
-	// An empty answer is a missing file, which a caller reads alike.
-	output, err := p.file(nil, `[ ! -e "$1" ] || { echo; cat -- "$1"; }`, name)
-	if err == nil && len(output) == 0 {
+	output, err := p.file(nil, `if [ -e "$1" ]; then echo "size $(wc -c <"$1")"; cat -- "$1"; else echo missing; fi`, name)
+	if err != nil {
+		return nil, err
+	}
+	answer, data, _ := strings.Cut(string(output), "\n")
+	if answer == "missing" {
 		return nil, fs.ErrNotExist
 	}
-	return bytes.TrimPrefix(output, []byte("\n")), err
+	size, isSize := strings.CutPrefix(answer, "size ")
+	if !isSize || strings.TrimSpace(size) != strconv.Itoa(len(data)) {
+		return nil, errors.New("the distribution's answer is incomplete")
+	}
+	return []byte(data), nil
+}
+
+func (p *place) hasFolder(name string) (bool, error) {
+	output, err := p.file(nil, `if [ -d "$1" ]; then echo yes; else echo no; fi`, name)
+	return string(output) != "no\n", err
 }
 
 // WriteFile replaces the file only once all of the new one arrived: where wsl.exe dies, its end looks like the end of the
@@ -224,9 +276,7 @@ mv -f -- "$new" "$file"`, name)
 }
 
 func (p *place) file(input []byte, script, name string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), answerTimeout)
-	defer cancel()
-	cmd := p.command(ctx, "sh", "-c", script, "sh", filepath.ToSlash(name), strconv.Itoa(len(input)))
+	cmd := p.command(p.ctx, "sh", "-c", script, "sh", filepath.ToSlash(name), strconv.Itoa(len(input)))
 	cmd.Stdin = bytes.NewReader(input)
 	output, err := cmd.Output()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
