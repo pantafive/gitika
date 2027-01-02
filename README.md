@@ -34,7 +34,7 @@ Requirements and limits:
 - On Linux, tokens need a password store, GNOME Keyring or KWallet. While it is locked, Needs you has a line with **Unlock**.
 - GNOME shows tray icons only with the AppIndicator extension, which Ubuntu turns on. On a desktop without tray icons Gitika opens its window at the start; open Gitika again to bring the window back.
 - On Linux under X11, with the panel on a second screen or at 200 % scale, the window may open away from the bell.
-- On Windows, agents that run inside WSL do not reach Gitika, and Gitika does not start an idle Orca chat again.
+- On Windows, Gitika does not start an idle Orca chat again.
 - The `glab` package of Ubuntu 24.04 is too old to find the merge request of the current branch; install a newer one from GitLab.
 
 ## Features
@@ -112,6 +112,10 @@ The same server lets Claude read notifications and edit the rules: it previews w
 
 Settings → **AI agents** → **Codex** → **Connect** registers the same MCP server through the Codex CLI and adds two hooks to `~/.codex/hooks.json` (or `$CODEX_HOME`): one on each prompt and one when a turn ends. Codex runs a hook only after you approve it with `/hooks`; until then Needs you shows a line asking for it. A session subscribes the same way as in Claude Code. While it is idle, Gitika starts its next turn with `codex queue`; an event that arrives while the agent works waits until its turn ends. The turn's message is one Gitika line that counts the events, because Codex takes that message as your own request; the text other people wrote reaches the model as hidden context marked as information. In Visible mode the agent is also asked to quote each event before it replies. The app must be running.
 
+### Agents inside WSL
+
+On Windows the same two rows also cover the Claude Code and Codex inside WSL: **Connect** and **Disconnect** act on Windows and on every distribution that runs at that moment, for its default user. Gitika never starts a distribution to look for agents, so open it first; Settings looks again each time you open it. The agents start the Windows program themselves and nothing listens on the network, so WSL has to be allowed to start Windows programs and to see the Windows drives, as it is unless `/etc/wsl.conf` turns that off.
+
 ## Updating
 
 Shortly after it starts and then once a day, Gitika asks GitHub for the latest release of this repository, without your token. When there is a newer one, the menu of the tray icon (right-click it) and Settings → **General** → **Version** offer **Update to X.Y.Z**. Nothing is installed until you press it, unless you turn on **Update automatically** next to it. Gitika then downloads the version, checks its signature, replaces itself where it stands and starts again. Watches of agent sessions and events they have not received yet survive the restart. If the update fails, the installed version keeps working, and Settings says so with **Retry**; the bug button in the toolbar has the reason.
@@ -130,7 +134,7 @@ When an update changes the agent hooks, Settings → **AI agents** offers **Upda
 First remove each account in Settings → **Accounts**, which deletes its token from the password store (service `gitika`). Then remove the app:
 
 - **macOS**: press **Disconnect** for Claude Code and Codex in Settings → **AI agents**, which removes the MCP server and the hooks from their settings, then run `brew uninstall --cask gitika` or delete the app. If the app was deleted without disconnecting, its hooks do nothing.
-- **Windows**: remove Gitika under **Installed apps** in the system settings. This disconnects Claude Code and Codex too.
+- **Windows**: remove Gitika under **Installed apps** in the system settings. This disconnects Claude Code and Codex too, also inside WSL, where it starts a stopped distribution for a moment. In one that does not start, the hooks do nothing from then on, and the MCP server goes with `claude mcp remove gitika` or `codex mcp remove gitika`.
 - **Ubuntu, Debian**: `sudo apt remove gitika`. This disconnects Claude Code and Codex too.
 - **Fedora**: `sudo dnf remove gitika`. This disconnects Claude Code and Codex too.
 
