@@ -25,22 +25,35 @@ const steps = {
     await page.getByText("Launch aborts at T-1").first().waitFor();
     await picture("window-events");
   },
-  async connect() {
+  async connect(first = "Connect") {
+    await tab("Events");
     await tab("Settings");
     for (const client of ["Claude Code", "Codex"]) {
       const row = page.locator("li.agent").filter({ hasText: client });
-      const connect = async () => {
-        await row.getByRole("button", { name: "Connect", exact: true }).click();
+      const connect = async (button) => {
+        await row.getByRole("button", { name: button, exact: true }).click({ timeout: 40000 });
         await row.getByText(/^(Connected|Needs approval)$/).waitFor({ timeout: 40000 });
       };
-      await connect();
+      await connect(first);
       await row.getByRole("button", { name: "Disconnect", exact: true }).click();
       await row.getByText("Not connected", { exact: true }).waitFor({ timeout: 40000 });
-      await connect();
+      await connect("Connect");
     }
-    await page.getByRole("switch", { name: "Open at login" }).click();
+    if (first === "Connect") await page.getByRole("switch", { name: "Open at login" }).click();
     await page.waitForTimeout(1000);
     await picture("window-agents");
+  },
+  // WSL has the agents too and started after they were connected on Windows.
+  "found-later": () => steps.connect("Update"),
+  async stopped() {
+    await tab("Events");
+    await tab("Settings");
+    for (const client of ["Claude Code", "Codex"]) {
+      const row = page.locator("li.agent").filter({ hasText: client });
+      await row.getByText("Connected", { exact: true }).waitFor({ timeout: 40000 });
+      await row.getByRole("button", { name: "Disconnect", exact: true }).waitFor();
+    }
+    await picture("window-agents-of-stopped-wsl");
   },
   // In WSL the agents look for their settings elsewhere than when they were connected.
   async moved() {
@@ -48,7 +61,7 @@ const steps = {
     await tab("Settings");
     for (const client of ["Claude Code", "Codex"]) {
       const row = page.locator("li.agent").filter({ hasText: client });
-      await row.getByRole("button", { name: /^(Connect|Update)$/ }).click({ timeout: 40000 });
+      await row.getByRole("button", { name: "Update", exact: true }).click({ timeout: 40000 });
       await row.getByText(/^(Connected|Needs approval)$/).waitFor({ timeout: 60000 });
     }
   },

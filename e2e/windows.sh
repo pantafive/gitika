@@ -94,10 +94,12 @@ source=$(wsl.exe -d Ubuntu-24.04 -e wslpath -u "$(cygpath -w "$(realpath "$here"
 in_wsl bash "$source/wsl.sh" >>"$pictures/wsl.log" 2>&1
 check "WSL has agents" [ $? = 0 ]
 wsl.exe --terminate Ubuntu-24.04
-# The agents there talk to the made-up models too, and this keeps the distribution running.
-in_wsl python3 "$source/models.py" 18080 &
 "$app"
 window connect
+# The agents there talk to the made-up models too, and this keeps the distribution running.
+in_wsl python3 "$source/models.py" 18080 &
+sleep 5
+window found-later
 reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' | grep -i gitika || failed=1
 picture agents-connected
 cp ~/.claude/settings.json "$pictures/claude-settings.json"
@@ -148,8 +150,11 @@ window updated
 picture the-new-version
 ls -la "$(dirname "$app")"
 
-# Stopped, as it is once nobody works there.
+# Stopped, as it is once nobody works there. For a moment it alone has the agents.
 wsl.exe --terminate Ubuntu-24.04
+mkdir hidden && mv "$(npm prefix -g)"/{claude,codex}* hidden
+window stopped
+mv hidden/* "$(npm prefix -g)"
 # An agent starts the program again while it is being removed.
 (sleep 4; sleep 600 | "$app" mcp >/dev/null) &
 "$(dirname "$app")/uninstall.exe" /S
