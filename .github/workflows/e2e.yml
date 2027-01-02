@@ -135,7 +135,7 @@ jobs:
           npm install --prefix e2e --no-save playwright-core@1.66.1
       - name: Run
         shell: bash
-        timeout-minutes: 12
+        timeout-minutes: 20
         run: |
           e2e/internet.sh 9.0.1 9.0.1 >internet.log 2>&1 &
           e2e/windows.sh 9.0.0/Gitika-Setup.exe pictures

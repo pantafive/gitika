@@ -185,7 +185,7 @@ sleep 3
 click 400 490 # Open at login
 check "the app starts at login" grep -r /usr/bin/gitika ~/.config/autostart
 picture agents-connected
-python3 "$here/claude.py" claude 18081 "$pictures/claude.jsonl" || failed=1
+python3 "$here/claude.py" 18081 "$pictures/claude.jsonl" claude || failed=1
 python3 "$here/codex.py" 18081 "$pictures/codex.jsonl" codex || failed=1
 xdotool key ctrl+r sleep 3
 picture notification

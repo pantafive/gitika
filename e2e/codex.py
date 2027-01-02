@@ -55,7 +55,7 @@ send(id=1, method="initialize", params={"clientInfo": {"name": "e2e", "title": "
 wait("Codex starts", lambda m: m.get("id") == 1 and "result" in m, 60)
 send(method="initialized")
 # A person approves the hooks once in /hooks, which sends the same two requests.
-send(id=4, method="hooks/list", params={"cwds": [os.getcwd()]})
+send(id=4, method="hooks/list", params={"cwds": ["/" if codex[0] == "wsl.exe" else os.getcwd()]})
 hooks = wait("Codex lists the hooks", lambda m: m.get("id") == 4 and m["result"]["data"][0]["hooks"], 30)
 trusted = {hook["key"]: {"trusted_hash": hook["currentHash"]} for hook in hooks}
 send(id=5, method="config/batchWrite", params={"edits": [{"keyPath": "hooks.state", "value": trusted, "mergeStrategy": "upsert"}], "reloadUserConfig": True})

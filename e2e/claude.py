@@ -1,17 +1,19 @@
 """Runs a real Claude Code session on the made-up models: it watches a pull request through MCP, goes idle, and has to be
-woken by the comment that follows. usage: claude.py <claude> <forge port> <transcript>"""
+woken by the comment that follows, and by the next one after RESTART, a command that starts the app again.
+usage: claude.py <forge port> <transcript> <claude command...>"""
 
 import json
+import os
 import subprocess
 import sys
 import threading
 import time
 import urllib.request
 
-claude, port, transcript = sys.argv[1], sys.argv[2], open(sys.argv[3], "w", encoding="utf-8")
+port, transcript, claude = sys.argv[1], open(sys.argv[2], "w", encoding="utf-8"), sys.argv[3:]
 forge = f"http://127.0.0.1:{port}"
 session = subprocess.Popen(
-    [claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--allowedTools", "mcp__gitika__watch"],
+    [*claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--allowedTools", "mcp__gitika__watch"],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8",
 )
 results, tools = [], []
@@ -47,5 +49,10 @@ wait("the watch tool answered", lambda: any("rocket" in tool for tool in tools),
 time.sleep(13)
 urllib.request.urlopen(urllib.request.Request(f"{forge}/e2e/comment", b"")).read()
 wait("the comment wakes the idle session", lambda: "I read the Gitika events." in results, 60)
+if restart := os.environ.get("RESTART"):
+    subprocess.run(restart, shell=True, check=True)
+    before = len(results)
+    urllib.request.urlopen(urllib.request.Request(f"{forge}/e2e/comment", b"")).read()
+    wait("the comment after a restart of the app wakes it again", lambda: len(results) > before, 60)
 session.stdin.close()
 session.terminate()

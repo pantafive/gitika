@@ -53,6 +53,11 @@ bell_escapes() {
 failed=0
 python "$here/forge.py" 18081 >"$pictures/forge.log" 2>&1 &
 python "$here/models.py" 18080 &
+wsl.exe --install Ubuntu-24.04 --no-launch >"$pictures/wsl.log" 2>&1
+in_wsl() { wsl.exe -d Ubuntu-24.04 --cd '~' -e "$@"; }
+source=$(wsl.exe -d Ubuntu-24.04 -e wslpath -u "$(cygpath -w "$(realpath "$here")")")
+(in_wsl bash "$source/wsl.sh" && wsl.exe --terminate Ubuntu-24.04) >>"$pictures/wsl.log" 2>&1 &
+wsl=$!
 "$setup" &
 sleep 12
 picture installed
@@ -77,6 +82,9 @@ escapes quick-links 1
 escapes rule-editor 1
 escapes help-over-rule-editor 2
 escapes help 1
+check "WSL has agents" wait $wsl
+# The agents there talk to the made-up models too, and this keeps the distribution running.
+in_wsl python3 "$source/models.py" 18080 &
 "$app"
 window connect
 reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' | grep -i gitika || failed=1
@@ -84,7 +92,7 @@ picture agents-connected
 cp ~/.claude/settings.json "$pictures/claude-settings.json"
 cp ~/.codex/hooks.json "$pictures/codex-hooks.json"
 claude=$(cygpath -w "$(npm root -g)/@anthropic-ai/claude-code/bin/claude.exe")
-python "$here/claude.py" "$claude" 18081 "$(cygpath -m "$pictures")/claude.jsonl" || failed=1
+python "$here/claude.py" 18081 "$(cygpath -m "$pictures")/claude.jsonl" "$claude" || failed=1
 window refresh
 sleep 4
 picture notification
@@ -93,6 +101,17 @@ explorer ms-actioncenter:
 sleep 4
 picture notification-centre
 python "$here/codex.py" 18081 "$(cygpath -m "$pictures")/codex.jsonl" node "$(cygpath -m "$(npm root -g)")/@openai/codex/bin/codex.js" || failed=1
+
+# The same agents inside WSL, two sessions of Claude Code at once. An interactive shell finds them, as in a terminal.
+export WSLENV=ANTHROPIC_BASE_URL:ANTHROPIC_API_KEY:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:ENABLE_TOOL_SEARCH
+inside=(wsl.exe -d Ubuntu-24.04 --cd '~' -e bash -lic 'exec "$@"' bash)
+"${inside[@]}" cat .claude/settings.json .codex/hooks.json .codex/config.toml
+python "$here/claude.py" 18081 "$(cygpath -m "$pictures")/claude-wsl-second.jsonl" "${inside[@]}" claude &
+second=$!
+RESTART="powershell -NoProfile -File $(cygpath -m "$here/restart.ps1")" \
+  python "$here/claude.py" 18081 "$(cygpath -m "$pictures")/claude-wsl.jsonl" "${inside[@]}" claude || failed=1
+wait $second || failed=1
+python "$here/codex.py" 18081 "$(cygpath -m "$pictures")/codex-wsl.jsonl" "${inside[@]}" codex || failed=1
 
 sleep 600 | "$app" mcp >/dev/null & # An agent keeps the program open while it is replaced.
 "$app"
@@ -103,6 +122,8 @@ window updated
 picture the-new-version
 ls -la "$(dirname "$app")"
 
+# Stopped, as it is once nobody works there.
+wsl.exe --terminate Ubuntu-24.04
 # An agent starts the program again while it is being removed.
 (sleep 4; sleep 600 | "$app" mcp >/dev/null) &
 "$(dirname "$app")/uninstall.exe" /S
@@ -120,6 +141,10 @@ check "Claude Code has no hook of it" gone cat ~/.claude/settings.json
 check "Claude Code has no server of it" gone "$claude" mcp list
 check "Codex has no hook of it" gone cat ~/.codex/hooks.json
 check "Codex has no server of it" gone cat ~/.codex/config.toml
+check "Claude Code in WSL has no server of it" gone "${inside[@]}" claude mcp list
+check "the agents in WSL have nothing else of it" gone in_wsl cat .claude/settings.json .codex/hooks.json .codex/config.toml
+check "the agents in WSL keep their own hooks" in_wsl grep -q of-the-person .claude/settings.json
+check "Codex in WSL keeps its own hook" in_wsl grep -q of-the-person .codex/hooks.json
 check "nothing starts at login" gone reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run'
 check "Windows does not list it" gone reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 check "a person without administrator rights installs and removes it" \
