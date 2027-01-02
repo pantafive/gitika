@@ -3,10 +3,12 @@ where that Claude Code does, and git has to be run there for it, in exactly that
 usage: sync.py <pull request>"""
 
 import json
+import os
 import pathlib
 import subprocess
 import sys
 import tempfile
+import uuid
 
 pull_request = sys.argv[1]
 server = json.loads(pathlib.Path("~/.claude.json").expanduser().read_text())["mcpServers"]["gitika"]
@@ -20,7 +22,10 @@ for name in ("with a space", 'quote" -e touch options-were-read "'):
         ["remote", "add", "origin", "https://github.com/octo-org/rocket.git"],
     ):
         subprocess.run(["git", *arguments], cwd=folder, check=True)
-    session = subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+    session = subprocess.Popen(
+        [server["command"], *server["args"]], env=os.environ | {"CLAUDE_CODE_SESSION_ID": str(uuid.uuid4())},
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8",
+    )
 
     def ask(number, method, **parameters):
         session.stdin.write(json.dumps({"jsonrpc": "2.0", "id": number, "method": method, "params": parameters}) + "\n")
