@@ -65,6 +65,11 @@ bell_escapes() { # <where the bell is>
     check "escape hides the window the bell opened, $time time" hidden
   done
 }
+# The one review the comment of the agents' scenario asks for.
+counted() {
+  dbus-send --session --print-reply --dest="org.kde.StatusNotifierItem-$running-1" /StatusNotifierItem \
+    org.freedesktop.DBus.Properties.Get string:org.kde.StatusNotifierItem string:ToolTip | grep "1 needs you"
+}
 failed=0
 launch() { "$app" >>"$pictures/app.log" 2>&1 & running=$!; sleep 5; }
 
@@ -134,12 +139,6 @@ wait $running
 : >"$pictures/forge.log"
 launch
 check "the token survives a restart" grep -q "GET /api/v3/notifications" "$pictures/forge.log"
-on_the_tray() { # <property>
-  gdbus call --session --dest "org.kde.StatusNotifierItem-$running-1" --object-path /StatusNotifierItem \
-    --method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierItem "$1"
-}
-counted() { on_the_tray ToolTip | grep "need.* you"; }
-check "the tray shows the count after a restart" counted
 if [ "$desktop" = XFCE ]; then # the bell in the default panel
   xdotool mousemove 1113 13 click 3 sleep 1
   picture tray-menu
@@ -195,6 +194,7 @@ python3 "$here/claude.py" claude 18081 "$pictures/claude.jsonl" || failed=1
 python3 "$here/codex.py" 18081 "$pictures/codex.jsonl" codex || failed=1
 xdotool key ctrl+r sleep 3
 picture notification
+check "the tray shows the count" counted
 [ "$desktop" = XFCE ] || exit $failed
 
 picture a-new-version
@@ -203,6 +203,7 @@ is_new() { ! readlink /proc/$running/exe | grep deleted; }
 xdotool key Escape
 check "the app runs on as the next version" is_new
 sleep 5
+check "the tray shows the count after a restart" counted
 "$app"
 xdotool sleep 2 key ctrl+4 sleep 2
 picture the-new-version
