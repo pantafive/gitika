@@ -196,11 +196,11 @@ func (a *Agent[Status]) disconnect(ctx context.Context, p place, connection Conn
 			return errors.Join(err, a.system.remember(connection, err != nil && isKnown))
 		}
 	}
+	if isKnown && p.isGuess && a.of(&p).program == "" {
+		return fmt.Errorf("the start files of your shell give no answer, so %s was not found and stays connected; repair them and disconnect again", a.name)
+	}
 	if err := a.in(&p).Disconnect(ctx); err != nil {
 		return err
-	}
-	if isKnown && p.isGuess && a.of(&p).program == "" {
-		return a.unanswered(p.distribution)
 	}
 	return a.system.remember(connection, false)
 }

@@ -110,7 +110,8 @@ type installed struct {
 // probe asks the person's shell as a terminal would start it, since many installers of node add it only there. A
 // Windows agent on the PATH is not one of this distribution. The home comes last and so stands for the whole answer.
 // Where Windows programs are turned off, one fails only after ten seconds. An interactive shell stops at once in the
-// background of its terminal, where timeout alone would put it.
+// background of its terminal, where timeout alone would put it; that of BusyBox does not and knows no such option. What a
+// start file leaves running keeps its output open, so the shell answers into a file.
 const probe = `
 ask='PATH="$HOME/.local/bin:$HOME/.claude/local:$PATH"
 here() { found=$(command -v "$1") && case $(wslpath -w "$found" 2>/dev/null) in [A-Za-z]:*) ;; *) echo "$found" ;; esac; }
@@ -122,7 +123,11 @@ echo "gitika:codex=$(here codex)"
 echo "gitika:codexHome=$CODEX_HOME"
 echo "gitika:home=$HOME"'
 if [ "$2" = own ]; then
-	GITIKA_ASK=$ask timeout --foreground -s KILL 10 "${SHELL:-/bin/sh}" -lic 'exec sh -c "$GITIKA_ASK"' </dev/null 2>/dev/null
+	timeout --foreground 1 true 2>/dev/null && foreground=--foreground || foreground=
+	answer=$(mktemp)
+	GITIKA_ASK=$ask timeout $foreground -s KILL 10 "${SHELL:-/bin/sh}" -lic 'exec sh -c "$GITIKA_ASK"' </dev/null >"$answer" 2>/dev/null
+	cat "$answer"
+	rm -f "$answer"
 else
 	sh -c "$ask" </dev/null
 fi

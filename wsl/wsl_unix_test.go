@@ -124,7 +124,7 @@ func (c *computer) add(name string, agents ...string) {
 	// A login shell of this computer would put its own programs first.
 	c.script(name, "shell", `exec sh -c "$2"`)
 	c.script(name, "gitika.exe", "exit 0")
-	c.script(name, "timeout", `[ "$1" != --foreground ] || shift 3; shift; exec "$@"`) // macOS has none.
+	c.script(name, "timeout", `[ "$1" != --foreground ] || shift; [ "$1" != -s ] || shift 2; shift; exec "$@"`) // macOS has none.
 	c.script(name, "wslpath", `case "$1$2" in -uC:*) echo "$HOME/bin/gitika.exe" ;; -w*/windows/*) echo 'C:\npm' ;; *) echo '\\wsl.localhost\x' ;; esac`)
 	for _, agent := range agents {
 		c.script(name, agent, `exec "`+self+`" `+filepath.Base(agent)+` "$@"`)
@@ -416,6 +416,7 @@ func TestTheFoldersAPersonSetForTheirAgentsHoldUntilRemoval(t *testing.T) {
 	assert.Equal(t, claudecode.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, c.claudeCode().Status(t.Context()))
 	assert.Equal(t, codex.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, c.codex().Status(t.Context()))
 	assert.Contains(t, read(t, claudeSettings), "hook stop")
+	assert.FileExists(t, filepath.Dir(claudeSettings)+"/claude-server.json")
 	assert.Contains(t, read(t, codexHooks), "hook codex-stop")
 	assert.NoDirExists(t, c.home("Ubuntu")+"/.claude")
 	assert.NoDirExists(t, c.home("Ubuntu")+"/.codex")
@@ -474,9 +475,16 @@ func TestAnAgentThatCannotBeLookedForStaysConnected(t *testing.T) {
 	require.NoError(t, c.claudeCode().Connect(t.Context()))
 	c.script("Ubuntu", "shell", "exit 1")
 
-	require.ErrorContains(t, c.claudeCode().Disconnect(t.Context()), "Ubuntu does not answer")
+	settings := read(t, c.home("Ubuntu")+"/.claude/settings.json")
 
+	require.ErrorContains(t, c.claudeCode().Disconnect(t.Context()), "Ubuntu: the start files of your shell give no answer")
+
+	assert.Equal(t, settings, read(t, c.home("Ubuntu")+"/.claude/settings.json"))
 	assert.Len(t, c.remembered(), 1)
+
+	c.script("Ubuntu", "shell", `PATH="$HOME/bin/late:$PATH"; exec sh -c "$2"`)
+	require.NoError(t, c.claudeCode().Disconnect(t.Context()))
+	assert.Empty(t, c.remembered())
 }
 
 func TestAConnectionThatFailsHalfwayCanBeRemoved(t *testing.T) {
@@ -497,6 +505,27 @@ func TestPlainShAnswersForAShellThatDoesNot(t *testing.T) {
 	c := newComputer(t)
 	c.add("Ubuntu", "claude")
 	c.script("Ubuntu", "shell", "exit 0")
+
+	require.NoError(t, c.claudeCode().Connect(t.Context()))
+
+	assert.FileExists(t, c.home("Ubuntu")+"/claude-server.json")
+}
+
+func TestTheShellOfABusyBoxSystemIsAsked(t *testing.T) {
+	c := newComputer(t)
+	c.add("Alpine", "late/claude")
+	c.script("Alpine", "shell", `PATH="$HOME/bin/late:$PATH"; exec sh -c "$2"`)
+	c.script("Alpine", "timeout", `case $1 in --*) exit 1 ;; -s) shift 2 ;; esac; shift; exec "$@"`)
+
+	require.NoError(t, c.claudeCode().Connect(t.Context()))
+
+	assert.FileExists(t, c.home("Alpine")+"/claude-server.json")
+}
+
+func TestAProgramThatAStartFileLeavesRunningDoesNotHoldTheAnswer(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude")
+	c.script("Ubuntu", "shell", `sleep 5 & exec sh -c "$2"`)
 
 	require.NoError(t, c.claudeCode().Connect(t.Context()))
 
