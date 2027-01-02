@@ -30,7 +30,7 @@ for name in ("with a space", 'quote" -e touch options-were-read "'):
                 return json.dumps(message)
         sys.exit(f"FAILED: the server ended before it answered {method}")
 
-    ask(1, "initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "e2e", "version": "1"})
+    ask(1, "initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "claude-code", "version": "1"})
     answer = ask(2, "tools/call", name="sync_context", arguments={"cwd": str(folder)})
     if f"Automatically watching {pull_request}" not in answer:
         sys.exit(f"FAILED: the pull request of the folder {name} is watched; {answer}")
