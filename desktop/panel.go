@@ -2,6 +2,9 @@ package desktop
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"runtime"
 	"slices"
 	"time"
 
@@ -25,6 +28,17 @@ func hasTrayPanel() bool {
 		time.Sleep(500 * time.Millisecond)
 	}
 	return false
+}
+
+// isTrayRunning tells, on the main thread, whether the tray can be changed: on Linux Wails crashes when it is changed
+// before it is on the session bus. Wails puts it there in one go on the main thread, on the connection that SessionBus
+// shares, and this name is one of the first steps.
+func isTrayRunning() bool {
+	if runtime.GOOS != "linux" {
+		return true
+	}
+	bus, err := dbus.SessionBus()
+	return err == nil && slices.Contains(bus.Names(), fmt.Sprintf("org.kde.StatusNotifierItem-%d-1", os.Getpid()))
 }
 
 // readsMarkup tells whether a Linux desktop reads the text of a notification as markup. One that does not say is taken
