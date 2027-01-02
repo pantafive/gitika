@@ -7,11 +7,11 @@ import (
 )
 
 func (s *Service) ConnectClaudeCode() error {
-	return s.withClaudeCode((*claudecode.Setup).Connect)
+	return s.withClaudeCode(AgentSetup[claudecode.Status].Connect)
 }
 
 func (s *Service) DisconnectClaudeCode() error {
-	return s.withClaudeCode((*claudecode.Setup).Disconnect)
+	return s.withClaudeCode(AgentSetup[claudecode.Status].Disconnect)
 }
 
 // RetryClaudeCode repeats the Connect or Disconnect that failed, or reads the registration again when none did.
@@ -22,7 +22,7 @@ func (s *Service) RetryClaudeCode() error {
 	})
 }
 
-func (s *Service) withClaudeCode(change func(*claudecode.Setup, context.Context) error) error {
+func (s *Service) withClaudeCode(change func(AgentSetup[claudecode.Status], context.Context) error) error {
 	ctx, cancel := context.WithTimeout(s.context(), s.deps.FetchTimeout)
 	defer cancel()
 	err := change(s.deps.ClaudeCode, ctx)

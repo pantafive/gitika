@@ -15,7 +15,7 @@ func TestCLI_FallsBackToTheLoginShellToFindClaude(t *testing.T) {
 	}}
 	cli := &CLI{candidates: []string{"/nonexistent/claude"}, isExecutable: func(string) bool { return false }, shell: "/bin/zsh", run: runner.run}
 
-	err := cli.Register(t.Context(), thisBuild)
+	err := cli.Register(t.Context(), []string{thisBuild, "mcp"})
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{
@@ -32,7 +32,7 @@ func TestCLI_FindsClaudeOnPath(t *testing.T) {
 		run:          runner.run,
 	}
 
-	require.NoError(t, cli.Register(t.Context(), thisBuild))
+	require.NoError(t, cli.Register(t.Context(), []string{thisBuild, "mcp"}))
 
 	assert.Equal(t, []string{"/usr/bin/claude --bare mcp add --scope user gitika -- " + thisBuild + " mcp"}, runner.calls)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -42,7 +43,8 @@ func (s *server) syncContext(ctx context.Context, arguments json.RawMessage) too
 	if err := json.Unmarshal(arguments, &input); err != nil {
 		return errorResult("invalid session context")
 	}
-	if !filepath.IsAbs(input.Directory) {
+	// A session on another system names its directory as that system does.
+	if !filepath.IsAbs(input.Directory) && (s.opts.Host == "" || !path.IsAbs(input.Directory)) {
 		return errorResult("cwd must be the session's absolute working directory")
 	}
 	if !s.deliveryAllowed() || ctx.Err() != nil {

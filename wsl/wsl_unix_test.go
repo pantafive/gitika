@@ -1,0 +1,359 @@
+//go:build unix
+
+package wsl_test
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/pantafive/gitika/claudecode"
+	"github.com/pantafive/gitika/codex"
+	"github.com/pantafive/gitika/wsl"
+)
+
+// The test binary is also the claude and the codex of a made-up distribution.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && (os.Args[1] == "claude" || os.Args[1] == "codex") {
+		fakeAgent(os.Args[1], os.Args[2:])
+		return
+	}
+	os.Exit(m.Run())
+}
+
+func fakeAgent(name string, arguments []string) {
+	home := os.Getenv("HOME")
+	server := filepath.Join(home, name+"-server.json")
+	arguments = slices.DeleteFunc(arguments, func(word string) bool { return word == "--bare" })
+	switch strings.Join(arguments[:min(2, len(arguments))], " ") {
+	case "mcp add":
+		words, _ := json.Marshal(arguments[slices.Index(arguments, "--")+1:])
+		_ = os.WriteFile(server, words, 0o600)
+	case "mcp remove":
+		_ = os.Remove(server)
+	case "mcp get":
+		var words []string
+		data, err := os.ReadFile(server)
+		if err != nil {
+			fmt.Println("No MCP server named 'gitika' found.")
+			os.Exit(1)
+		}
+		_ = json.Unmarshal(data, &words)
+		if name == "claude" {
+			fmt.Printf("gitika:\n  Scope: User config (available in all your projects)\n  Command: %s\n  Args: %s\n", words[0], strings.Join(words[1:], " "))
+			return
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"transport": map[string]any{"type": "stdio", "command": words[0], "args": words[1:]}})
+	case "app-server":
+		var file struct {
+			Hooks map[string][]struct {
+				Hooks []struct{ Command string } `json:"hooks"`
+			} `json:"hooks"`
+		}
+		data, _ := os.ReadFile(filepath.Join(home, ".codex", "hooks.json"))
+		_ = json.Unmarshal(data, &file)
+		var hooks []codex.HookState
+		for event, listed := range map[string]string{"UserPromptSubmit": "userPromptSubmit", "Stop": "stop"} {
+			for _, entry := range file.Hooks[event] {
+				for _, hook := range entry.Hooks {
+					hooks = append(hooks, codex.HookState{EventName: listed, Command: hook.Command, Enabled: true, TrustStatus: "trusted"})
+				}
+			}
+		}
+		in, out := bufio.NewScanner(os.Stdin), json.NewEncoder(os.Stdout)
+		in.Scan()
+		_ = out.Encode(map[string]any{"id": 1, "result": map[string]any{}})
+		in.Scan()
+		in.Scan()
+		_ = out.Encode(map[string]any{"id": 2, "result": map[string]any{"data": []any{map[string]any{"hooks": hooks}}}})
+		in.Scan()
+	case "queue --thread":
+		_ = os.WriteFile(filepath.Join(home, "queued"), []byte(strings.Join(arguments[2:], "|")), 0o600)
+	}
+}
+
+type connections struct{ list []wsl.Connection }
+
+func (c *connections) Load() ([]wsl.Connection, error) { return slices.Clone(c.list), nil }
+func (c *connections) Save(list []wsl.Connection) error {
+	c.list = list
+	return nil
+}
+
+// computer stands in for wsl.exe: a distribution is a home folder, and its programs run here.
+type computer struct {
+	t          *testing.T
+	root       string
+	registered []string
+	running    []string
+	calls      int
+	started    []string
+	known      connections
+}
+
+func newComputer(t *testing.T) *computer {
+	t.Helper()
+	return &computer{t: t, root: t.TempDir()}
+}
+
+func (c *computer) home(name string) string { return filepath.Join(c.root, name) }
+
+// add makes a distribution with agents, which runs.
+func (c *computer) add(name string, agents ...string) {
+	c.t.Helper()
+	c.registered, c.running = append(c.registered, name), append(c.running, name)
+	self, err := os.Executable()
+	require.NoError(c.t, err)
+	// A login shell of this computer would put its own programs first.
+	c.script(name, "shell", `exec sh -c "$2"`)
+	c.script(name, "gitika.exe", "exit 0")
+	c.script(name, "wslpath", `case "$1$2" in -uC:*) echo "$HOME/bin/gitika.exe" ;; -w*/windows/*) echo 'C:\npm' ;; *) echo '\\wsl.localhost\x' ;; esac`)
+	for _, agent := range agents {
+		c.script(name, agent, `exec "`+self+`" `+filepath.Base(agent)+` "$@"`)
+	}
+}
+
+func (c *computer) script(name, program, text string) {
+	c.t.Helper()
+	path := filepath.Join(c.home(name), "bin", program)
+	require.NoError(c.t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(c.t, os.WriteFile(path, []byte("#!/bin/sh\n"+text+"\n"), 0o700))
+}
+
+func (c *computer) command(ctx context.Context, arguments ...string) *exec.Cmd {
+	c.calls++
+	if arguments[0] == "--list" {
+		if len(c.running) == 0 {
+			return exec.CommandContext(ctx, "false")
+		}
+		// As wsl.exe writes it where it knows no UTF-8.
+		return exec.CommandContext(ctx, "printf", strings.Join(c.running, `\000\r\000\n\000`))
+	}
+	name := arguments[1]
+	if !slices.Contains(c.running, name) {
+		c.running, c.started = append(c.running, name), append(c.started, name)
+	}
+	assert.Equal(c.t, []string{"-d", name, "--cd", "~", "-e"}, arguments[:5])
+	home := c.home(name)
+	environment := []string{"-i", "HOME=" + home, "SHELL=" + filepath.Join(home, "bin", "shell"), "PATH=" + filepath.Join(home, "bin") + ":" + filepath.Join(home, "bin", "windows") + ":/usr/bin:/bin"}
+	return exec.CommandContext(ctx, "env", slices.Concat(environment, arguments[5:])...)
+}
+
+func (c *computer) system() *wsl.System {
+	return &wsl.System{
+		Registered: func() []string { return c.registered }, Command: c.command, Executable: `C:\Users\jane\Gitika\gitika.exe`,
+		Connections: &c.known, Logger: slog.New(slog.DiscardHandler),
+	}
+}
+
+type noClaude struct{ claudecode.Installer }
+
+func (noClaude) Registration(context.Context) (claudecode.Registration, error) {
+	return claudecode.Registration{}, claudecode.ErrNotFound
+}
+
+type noCodex struct{ codex.Installer }
+
+func (noCodex) Registration(context.Context) (codex.Registration, error) {
+	return codex.Registration{}, codex.ErrNotFound
+}
+
+// claudeCode is Claude Code where Windows itself has none.
+func (c *computer) claudeCode() *wsl.Agent[claudecode.Status] {
+	return c.system().ClaudeCode(claudecode.NewSetup(claudecode.SetupOptions{
+		CLI: noClaude{}, Settings: claudecode.NewSettingsFile(c.home("windows")), Executable: "gitika.exe", GOOS: "windows", Logger: slog.New(slog.DiscardHandler),
+	}))
+}
+
+func (c *computer) codex() *wsl.Agent[codex.Status] {
+	return c.system().Codex(codex.NewSetup(codex.SetupOptions{
+		CLI: noCodex{}, Home: c.home("windows"), Executable: "gitika.exe", GOOS: "windows", Logger: slog.New(slog.DiscardHandler),
+	}))
+}
+
+func (c *computer) write(name, file, text string) string {
+	c.t.Helper()
+	path := filepath.Join(c.home(name), file)
+	require.NoError(c.t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(c.t, os.WriteFile(path, []byte(text), 0o640))
+	return path
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(data)
+}
+
+func TestClaudeCodeConnectsInEveryDistributionThatRuns(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude")
+	c.add("Debian", "claude")
+	c.add("Empty")
+	agent := c.claudeCode()
+	assert.Equal(t, claudecode.Status{IsInstalled: true}, agent.Status(t.Context()))
+
+	require.NoError(t, agent.Connect(t.Context()))
+
+	assert.Equal(t, claudecode.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, agent.Status(t.Context()))
+	program := c.home("Ubuntu") + "/bin/gitika.exe"
+	handedOn := `WSLENV="$WSLENV:GITIKA_WSL:GITIKA_PATH:CLAUDE_PID:CLAUDE_CODE_SESSION_ID:USER" ` + program
+	var server []string
+	require.NoError(t, json.Unmarshal([]byte(read(t, c.home("Ubuntu")+"/claude-server.json")), &server))
+	assert.Equal(t, []string{"sh", "-c", `exec env CLAUDE_PID=$PPID GITIKA_PATH="$PATH" GITIKA_WSL=Ubuntu ` + handedOn + " mcp"}, server)
+	assert.Contains(t, read(t, c.home("Ubuntu")+"/.claude/settings.json"),
+		strings.ReplaceAll("[ ! -x "+program+" ] || exec env GITIKA_WSL=Ubuntu "+handedOn+" hook stop", `"`, `\"`))
+	assert.Contains(t, read(t, c.home("Debian")+"/.claude/settings.json"), "GITIKA_WSL=Debian")
+	assert.NoFileExists(t, c.home("Empty")+"/.claude/settings.json")
+	assert.NoFileExists(t, c.home("windows")+"/.claude/settings.json")
+}
+
+func TestSettingsInADistributionAreKept(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude")
+	own := `{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]}}`
+	dotfile := c.write("Ubuntu", "dotfiles/claude.json", own)
+	link := filepath.Join(c.home("Ubuntu"), ".claude", "settings.json")
+	require.NoError(t, os.Mkdir(filepath.Dir(link), 0o700))
+	require.NoError(t, os.Symlink(dotfile, link))
+	agent := c.claudeCode()
+
+	require.NoError(t, agent.Connect(t.Context()))
+	assert.Contains(t, read(t, dotfile), "say done")
+	assert.Contains(t, read(t, dotfile), "hook stop")
+	info, err := os.Lstat(link)
+	require.NoError(t, err)
+	assert.NotZero(t, info.Mode()&os.ModeSymlink)
+	info, err = os.Stat(dotfile)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o640), info.Mode().Perm())
+
+	require.NoError(t, agent.Disconnect(t.Context()))
+	assert.JSONEq(t, own, read(t, dotfile))
+	assert.NoFileExists(t, c.home("Ubuntu")+"/claude-server.json")
+	assert.Empty(t, c.known.list)
+	files, err := os.ReadDir(filepath.Dir(dotfile))
+	require.NoError(t, err)
+	assert.Len(t, files, 1)
+}
+
+func TestBrokenSettingsInADistributionNameIt(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude")
+	c.write("Ubuntu", ".claude/settings.json", "{broken")
+	agent := c.claudeCode()
+
+	require.ErrorContains(t, agent.Connect(t.Context()), "Ubuntu: ~/.claude/settings.json is not valid JSON")
+
+	assert.NoFileExists(t, c.home("Ubuntu")+"/claude-server.json")
+	assert.Contains(t, agent.Status(t.Context()).Error, "Ubuntu: ")
+}
+
+func TestCodexConnectsAndDisconnectsInADistribution(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "codex")
+	c.write("Ubuntu", ".codex/hooks.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]}}`)
+	agent := c.codex()
+
+	require.NoError(t, agent.Connect(t.Context()))
+	assert.Equal(t, codex.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, agent.Status(t.Context()))
+
+	message := `read "this" & $HOME` + "\nnext"
+	require.NoError(t, c.system().CodexQueue(nil)(t.Context(), "Ubuntu", "thread-1", message))
+	assert.Equal(t, "thread-1|--message|"+message, read(t, c.home("Ubuntu")+"/queued"))
+
+	require.NoError(t, agent.Disconnect(t.Context()))
+	assert.JSONEq(t, `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]}}`, read(t, c.home("Ubuntu")+"/.codex/hooks.json"))
+	assert.Equal(t, codex.Status{IsInstalled: true}, agent.Status(t.Context()))
+}
+
+func TestNothingRunsWithoutWSL(t *testing.T) {
+	c := newComputer(t)
+	agent := c.claudeCode()
+
+	assert.Equal(t, claudecode.Status{}, agent.Status(t.Context()))
+	require.ErrorIs(t, agent.Connect(t.Context()), claudecode.ErrNotFound)
+	require.NoError(t, agent.Disconnect(t.Context()))
+
+	assert.Zero(t, c.calls)
+}
+
+func TestALookStartsNoStoppedDistribution(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude")
+	c.add("Debian", "claude")
+	c.running = []string{"Debian"}
+	agent := c.claudeCode()
+
+	agent.Status(t.Context())
+	require.NoError(t, agent.Connect(t.Context()))
+	c.running = nil
+	assert.Equal(t, claudecode.Status{}, agent.Status(t.Context()))
+
+	assert.Empty(t, c.started)
+}
+
+func TestDisconnectStartsOnlyAStoppedDistributionItWasConnectedIn(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude")
+	c.add("Gone", "claude")
+	require.NoError(t, c.claudeCode().Connect(t.Context()))
+	c.add("Debian", "claude")
+	c.running, c.registered = nil, []string{"Ubuntu", "Debian"}
+
+	require.NoError(t, c.claudeCode().Disconnect(t.Context()))
+
+	assert.Equal(t, []string{"Ubuntu"}, c.started)
+	assert.NoFileExists(t, c.home("Ubuntu")+"/claude-server.json")
+}
+
+func TestADistributionThatStartsNoWindowsProgramsIsLeftAlone(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude")
+	c.script("Ubuntu", "gitika.exe", "exit 126")
+
+	assert.Equal(t, claudecode.Status{}, c.claudeCode().Status(t.Context()))
+	require.ErrorIs(t, c.claudeCode().Connect(t.Context()), claudecode.ErrNotFound)
+	assert.NoFileExists(t, c.home("Ubuntu")+"/.claude/settings.json")
+}
+
+func TestAnAgentOfWindowsOnThePathIsNotOneOfTheDistribution(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "windows/claude")
+
+	assert.Equal(t, claudecode.Status{}, c.claudeCode().Status(t.Context()))
+}
+
+func TestAHookStartsNothingOnceGitikaIsGone(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude")
+	require.NoError(t, c.claudeCode().Connect(t.Context()))
+	var file struct {
+		Hooks map[string][]struct {
+			Hooks []struct{ Command string } `json:"hooks"`
+		} `json:"hooks"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(read(t, c.home("Ubuntu")+"/.claude/settings.json")), &file))
+	hook := file.Hooks["Stop"][0].Hooks[0].Command
+	c.script("Ubuntu", "gitika.exe", `echo "$GITIKA_WSL $1 $2 $WSLENV"; exit 2`)
+
+	run := exec.CommandContext(t.Context(), "sh", "-c", hook)
+	output, err := run.Output()
+	require.ErrorContains(t, err, "exit status 2")
+	assert.Equal(t, "Ubuntu hook stop :GITIKA_WSL:GITIKA_PATH:CLAUDE_PID:CLAUDE_CODE_SESSION_ID:USER\n", string(output))
+
+	require.NoError(t, os.Remove(c.home("Ubuntu")+"/bin/gitika.exe"))
+	require.NoError(t, exec.CommandContext(t.Context(), "sh", "-c", hook).Run())
+}

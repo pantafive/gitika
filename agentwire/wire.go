@@ -81,6 +81,8 @@ type Request struct {
 	Stream bool `json:"stream,omitempty"`
 	// Process is the Claude Code process that started the MCP server; its hooks find the session's mailbox by it.
 	Process int `json:"process,omitempty"`
+	// Host is the system the session runs on when it is not the app's own, such as a WSL distribution.
+	Host string `json:"host,omitempty"`
 	// Chat is the one whose own agent runs the session, when its host can start it again.
 	Chat   string        `json:"chat,omitempty"`
 	URL    string        `json:"url,omitempty"`

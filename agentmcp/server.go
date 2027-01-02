@@ -48,6 +48,8 @@ type Options struct {
 	// Process is the process that started the MCP server: for Claude Code the process whose hooks deliver the
 	// session's events, which keeps its ID when /clear gives the conversation a new session ID.
 	Process int
+	// Host is the system the session runs on when it is not the app's own.
+	Host string
 	// Chat is the one whose own agent runs the Claude Code session, when its host can start it again.
 	Chat string
 	// Log must not write to Stdout, which carries the protocol.
@@ -119,6 +121,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 }
 
 func (s *server) startClient() {
+	s.link.hello.Host = s.opts.Host
 	if s.client != "codex" {
 		s.link.hello.Session = s.opts.Session
 		s.link.hello.Process = s.opts.Process

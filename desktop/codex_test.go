@@ -34,11 +34,11 @@ func (c *fakeCodex) Registration(context.Context) (codex.Registration, error) {
 	return c.registration, nil
 }
 
-func (c *fakeCodex) Register(_ context.Context, executable string) error {
+func (c *fakeCodex) Register(_ context.Context, server []string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.calls = append(c.calls, "add "+executable)
-	c.registration = codex.Registration{Command: executable, Args: []string{"mcp"}}
+	c.calls = append(c.calls, "add "+server[0])
+	c.registration = codex.Registration{Command: server[0], Args: server[1:]}
 	return nil
 }
 

@@ -28,7 +28,17 @@ type CLI struct {
 	run          CommandRunner
 	home         string
 	// config is the file claude mcp add writes to.
-	config string
+	config   string
+	readFile func(path string) ([]byte, error)
+}
+
+// NewCLIAt drives the claude at program, whose configuration is the file config, both where run and readFile reach. An
+// empty program is a claude that is not installed.
+func NewCLIAt(program, home, config string, run CommandRunner, readFile func(path string) ([]byte, error)) *CLI {
+	return &CLI{
+		candidates: []string{program}, isExecutable: func(path string) bool { return path != "" },
+		run: run, home: home, config: config, readFile: readFile,
+	}
 }
 
 // Windows reports no execute bits and has no login shell to ask; there npm installs claude as claude.cmd.
@@ -39,7 +49,7 @@ func NewCLI(goos, home string, getenv func(string) string, run CommandRunner) *C
 		if appData := getenv("APPDATA"); appData != "" {
 			candidates = append(candidates, filepath.Join(appData, "npm", "claude.cmd"))
 		}
-		return &CLI{candidates: candidates, isExecutable: isRegularFile, lookPath: exec.LookPath, run: run, home: home, config: config}
+		return &CLI{candidates: candidates, isExecutable: isRegularFile, lookPath: exec.LookPath, run: run, home: home, config: config, readFile: os.ReadFile}
 	}
 	return &CLI{
 		candidates: []string{
@@ -54,6 +64,7 @@ func NewCLI(goos, home string, getenv func(string) string, run CommandRunner) *C
 		run:          run,
 		home:         home,
 		config:       config,
+		readFile:     os.ReadFile,
 	}
 }
 
@@ -71,7 +82,7 @@ func (c *CLI) Registration(ctx context.Context) (Registration, error) {
 // isServerAbsent reads the configuration itself: claude mcp get exits alike for every failure, and what it prints of a
 // server it does not know differs between versions.
 func (c *CLI) isServerAbsent() bool {
-	content, err := os.ReadFile(c.config)
+	content, err := c.readFile(c.config)
 	if errors.Is(err, fs.ErrNotExist) {
 		return true
 	}
@@ -90,8 +101,8 @@ func (c *CLI) isServerAbsent() bool {
 	return !isUsers && !isLocal
 }
 
-func (c *CLI) Register(ctx context.Context, executable string) error {
-	if _, err := c.metadata(ctx, "mcp", "add", "--scope", "user", mcpServerName, "--", executable, mcpSubcommand); err != nil {
+func (c *CLI) Register(ctx context.Context, server []string) error {
+	if _, err := c.metadata(ctx, append([]string{"mcp", "add", "--scope", "user", mcpServerName, "--"}, server...)...); err != nil {
 		return fmt.Errorf("claude mcp add: %w", err)
 	}
 	return nil

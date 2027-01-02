@@ -51,6 +51,11 @@ type CLI struct {
 	talk         Talker
 }
 
+// NewCLIAt drives the codex at program, where run and talk reach it. An empty program is a codex that is not installed.
+func NewCLIAt(program, home string, run CommandRunner, talk Talker) *CLI {
+	return &CLI{candidates: []string{program}, isExecutable: func(path string) bool { return path != "" }, home: home, run: run, talk: talk}
+}
+
 // Windows reports no execute bits and has no login shell to ask; there npm installs codex as codex.cmd.
 func NewCLI(goos, home string, getenv func(string) string, run CommandRunner, talk Talker) *CLI {
 	if goos == "windows" {
@@ -91,8 +96,8 @@ func (r Registration) isRegistered() bool {
 	return r.Command != ""
 }
 
-func (r Registration) runs(executable string) bool {
-	return r.Command == executable && slices.Equal(r.Args, []string{mcpSubcommand})
+func (r Registration) runs(server []string) bool {
+	return r.Command == server[0] && slices.Equal(r.Args, server[1:])
 }
 
 func (c *CLI) Registration(ctx context.Context) (Registration, error) {
@@ -122,8 +127,8 @@ func (c *CLI) Registration(ctx context.Context) (Registration, error) {
 }
 
 // Register replaces any gitika server in the user's Codex configuration.
-func (c *CLI) Register(ctx context.Context, executable string) error {
-	if _, err := c.call(ctx, "mcp", "add", mcpServerName, "--", executable, mcpSubcommand); err != nil {
+func (c *CLI) Register(ctx context.Context, server []string) error {
+	if _, err := c.call(ctx, append([]string{"mcp", "add", mcpServerName, "--"}, server...)...); err != nil {
 		return fmt.Errorf("codex mcp add: %w", err)
 	}
 	return nil

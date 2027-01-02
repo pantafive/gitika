@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -50,9 +51,28 @@ type Status struct {
 	Error             string `json:"error,omitempty"`
 }
 
+// With is the status of Codex when it also runs on host, where its status is other: connected only where both are.
+func (s Status) With(host string, other Status) Status {
+	if other.Error != "" {
+		other.Error = host + ": " + other.Error
+	}
+	if s == (Status{}) || other == (Status{}) {
+		return cmp.Or(s, other)
+	}
+	return Status{
+		IsInstalled:       true,
+		IsConnected:       s.IsConnected && other.IsConnected,
+		IsHookInstalled:   s.IsHookInstalled && other.IsHookInstalled,
+		NeedsHookReview:   s.NeedsHookReview || other.NeedsHookReview,
+		RegisteredCommand: cmp.Or(s.RegisteredCommand, other.RegisteredCommand),
+		Error:             cmp.Or(s.Error, other.Error),
+	}
+}
+
 type Installer interface {
 	Registration(ctx context.Context) (Registration, error)
-	Register(ctx context.Context, executable string) error
+	// Register adds the server, a command and its arguments.
+	Register(ctx context.Context, server []string) error
 	Unregister(ctx context.Context) error
 	HookTrust(ctx context.Context) ([]HookState, error)
 }
@@ -63,7 +83,8 @@ type Setup struct {
 	cli        Installer
 	hooks      agenthooks.File
 	executable string
-	goos       string
+	server     []string
+	hook       func(kind string) string
 	logger     *slog.Logger
 }
 
@@ -73,23 +94,37 @@ type SetupOptions struct {
 	Home       string
 	Executable string
 	GOOS       string
-	Logger     *slog.Logger
+	// Server, Hook and Disk are for a Codex that runs on another system than Gitika: how it starts the MCP server, a
+	// command and its arguments, and a kind of hook, a shell command, and where Home lies; nil means Executable itself
+	// and this system.
+	Server []string
+	Hook   func(kind string) string
+	Disk   agenthooks.Disk
+	Logger *slog.Logger
 }
 
 func NewSetup(opts SetupOptions) *Setup {
-	return &Setup{
+	s := &Setup{
 		cli:        opts.CLI,
-		hooks:      agenthooks.File{Path: filepath.Join(opts.Home, hooksFileName), Name: "Codex hooks"},
+		hooks:      agenthooks.File{Path: filepath.Join(opts.Home, hooksFileName), Name: "Codex hooks", Disk: opts.Disk},
 		executable: opts.Executable,
-		goos:       opts.GOOS,
+		server:     opts.Server,
+		hook:       opts.Hook,
 		logger:     opts.Logger,
 	}
+	if s.server == nil {
+		s.server = []string{opts.Executable, mcpSubcommand}
+	}
+	if s.hook == nil {
+		s.hook = func(kind string) string { return agenthooks.Command(opts.GOOS, opts.Executable, kind) }
+	}
+	return s
 }
 
 func (s *Setup) owned() []agenthooks.Owned {
 	owned := make([]agenthooks.Owned, 0, len(hookEvents))
 	for _, event := range hookEvents {
-		hook := agenthooks.Hook{Type: "command", Command: agenthooks.Command(s.goos, s.executable, event.kind), Timeout: hookTimeoutSeconds}
+		hook := agenthooks.Hook{Type: "command", Command: s.hook(event.kind), Timeout: hookTimeoutSeconds}
 		owned = append(owned, agenthooks.Owned{Event: event.name, Hook: hook})
 	}
 	return owned
@@ -143,10 +178,10 @@ func (s *Setup) register(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if registration.runs(s.executable) {
+	if registration.runs(s.server) {
 		return nil
 	}
-	if err := s.cli.Register(ctx, s.executable); err != nil {
+	if err := s.cli.Register(ctx, s.server); err != nil {
 		return err
 	}
 	s.logger.Info("gitika registered with Codex", "executable", s.executable)
@@ -193,7 +228,7 @@ func (s *Setup) Status(ctx context.Context) Status {
 		return Status{Error: err.Error()}
 	}
 	status := Status{IsInstalled: true}
-	if registration.isRegistered() && !registration.runs(s.executable) {
+	if registration.isRegistered() && !registration.runs(s.server) {
 		status.RegisteredCommand = strings.TrimSpace(registration.Command + " " + strings.Join(registration.Args, " "))
 	}
 	current, err := s.hooks.Read()
@@ -207,7 +242,7 @@ func (s *Setup) Status(ctx context.Context) Status {
 	}
 	owned := s.owned()
 	status.IsHookInstalled = installed.Matches(owned)
-	status.IsConnected = status.IsHookInstalled && registration.runs(s.executable)
+	status.IsConnected = status.IsHookInstalled && registration.runs(s.server)
 	if status.IsHookInstalled {
 		states, err := s.cli.HookTrust(ctx)
 		if err != nil {

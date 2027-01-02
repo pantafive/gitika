@@ -7,11 +7,11 @@ import (
 )
 
 func (s *Service) ConnectCodex() error {
-	return s.withCodex((*codex.Setup).Connect)
+	return s.withCodex(AgentSetup[codex.Status].Connect)
 }
 
 func (s *Service) DisconnectCodex() error {
-	return s.withCodex((*codex.Setup).Disconnect)
+	return s.withCodex(AgentSetup[codex.Status].Disconnect)
 }
 
 // RetryCodex repeats the Connect or Disconnect that failed, or reads the setup again when none did.
@@ -22,7 +22,7 @@ func (s *Service) RetryCodex() error {
 	})
 }
 
-func (s *Service) withCodex(change func(*codex.Setup, context.Context) error) error {
+func (s *Service) withCodex(change func(AgentSetup[codex.Status], context.Context) error) error {
 	ctx, cancel := context.WithTimeout(s.context(), s.deps.FetchTimeout)
 	defer cancel()
 	err := change(s.deps.Codex, ctx)

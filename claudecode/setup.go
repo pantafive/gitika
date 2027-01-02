@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -29,8 +30,8 @@ func (r Registration) isRegistered() bool {
 	return r.Command != ""
 }
 
-func (r Registration) runs(executable string) bool {
-	return r.Command == executable && r.Args == mcpSubcommand
+func (r Registration) runs(server []string) bool {
+	return r.Command == server[0] && r.Args == strings.Join(server[1:], " ")
 }
 
 type Status struct {
@@ -44,9 +45,27 @@ type Status struct {
 	Error             string `json:"error,omitempty"`
 }
 
+// With is the status of Claude Code when it also runs on host, where its status is other: connected only where both are.
+func (s Status) With(host string, other Status) Status {
+	if other.Error != "" {
+		other.Error = host + ": " + other.Error
+	}
+	if s == (Status{}) || other == (Status{}) {
+		return cmp.Or(s, other)
+	}
+	return Status{
+		IsInstalled:       true,
+		IsConnected:       s.IsConnected && other.IsConnected,
+		IsHookInstalled:   s.IsHookInstalled && other.IsHookInstalled,
+		RegisteredCommand: cmp.Or(s.RegisteredCommand, other.RegisteredCommand),
+		Error:             cmp.Or(s.Error, other.Error),
+	}
+}
+
 type Installer interface {
 	Registration(ctx context.Context) (Registration, error)
-	Register(ctx context.Context, executable string) error
+	// Register adds the server, a command and its arguments.
+	Register(ctx context.Context, server []string) error
 	Unregister(ctx context.Context, scope string) error
 }
 
@@ -58,7 +77,7 @@ type facts struct {
 }
 
 // statusOf compares the installed Claude Code registration and hook with Gitika's owned specification.
-func statusOf(facts facts, executable string, commands hookCommands) Status {
+func statusOf(facts facts, server []string, commands hookCommands) Status {
 	isHookInstalled := hooksMatch(facts.hooks, commands)
 	switch {
 	case errors.Is(facts.registrationErr, ErrNotFound):
@@ -71,9 +90,9 @@ func statusOf(facts facts, executable string, commands hookCommands) Status {
 	status := Status{
 		IsInstalled:     true,
 		IsHookInstalled: isHookInstalled,
-		IsConnected:     isHookInstalled && facts.registration.runs(executable),
+		IsConnected:     isHookInstalled && facts.registration.runs(server),
 	}
-	if facts.registration.isRegistered() && !facts.registration.runs(executable) {
+	if facts.registration.isRegistered() && !facts.registration.runs(server) {
 		status.RegisteredCommand = strings.TrimSpace(facts.registration.Command + " " + facts.registration.Args)
 	}
 	return status
@@ -85,7 +104,8 @@ type Setup struct {
 	cli        Installer
 	settings   *SettingsFile
 	executable string
-	goos       string
+	server     []string
+	hooks      hookCommands
 	logger     *slog.Logger
 }
 
@@ -94,16 +114,26 @@ type SetupOptions struct {
 	Settings   *SettingsFile
 	Executable string
 	// GOOS is the system Claude Code runs the hook command on, which decides how the command is written.
-	GOOS   string
+	GOOS string
+	// Server and Hook are how an agent that runs on another system than Gitika starts the MCP server, a command and its
+	// arguments, and a kind of hook, a shell command; nil means Executable itself.
+	Server []string
+	Hook   func(kind string) string
 	Logger *slog.Logger
 }
 
 func NewSetup(opts SetupOptions) *Setup {
-	return &Setup{cli: opts.CLI, settings: opts.Settings, executable: opts.Executable, goos: opts.GOOS, logger: opts.Logger}
-}
-
-func (s *Setup) hookCommands() hookCommands {
-	return commandsFor(s.goos, s.executable)
+	s := &Setup{
+		cli: opts.CLI, settings: opts.Settings, executable: opts.Executable, logger: opts.Logger,
+		server: opts.Server, hooks: commandsFor(opts.GOOS, opts.Executable),
+	}
+	if s.server == nil {
+		s.server = []string{opts.Executable, mcpSubcommand}
+	}
+	if opts.Hook != nil {
+		s.hooks = func(kind string) gitikaHook { return gitikaHook{Type: "command", Command: opts.Hook(kind)} }
+	}
+	return s
 }
 
 // A registration or hook pointing at another executable, usually an old build location, is replaced. The
@@ -136,7 +166,7 @@ func (s *Setup) missingHooks() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	ours := s.hookCommands()
+	ours := s.hooks
 	installed, err := installedGitikaHooks(current)
 	if err != nil {
 		return nil, err
@@ -153,7 +183,7 @@ func (s *Setup) register(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if registration.runs(s.executable) {
+	if registration.runs(s.server) {
 		return nil
 	}
 	if registration.isRegistered() {
@@ -161,7 +191,7 @@ func (s *Setup) register(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := s.cli.Register(ctx, s.executable); err != nil {
+	if err := s.cli.Register(ctx, s.server); err != nil {
 		return err
 	}
 	s.logger.Info("gitika registered with Claude Code", "executable", s.executable)
@@ -208,7 +238,7 @@ func (s *Setup) Status(ctx context.Context) Status {
 		found.hooks, err = installedGitikaHooks(settings)
 	}
 	found.hookErr = err
-	return statusOf(found, s.executable, s.hookCommands())
+	return statusOf(found, s.server, s.hooks)
 }
 
 // ServerCommand registers the MCP server by hand.
@@ -218,5 +248,5 @@ func (s *Setup) ServerCommand() string {
 
 // HookSettings is the exact ~/.claude/settings.json fragment Connect merges in, for setting it up by hand.
 func (s *Setup) HookSettings() string {
-	return hookSettings(s.hookCommands())
+	return hookSettings(s.hooks)
 }

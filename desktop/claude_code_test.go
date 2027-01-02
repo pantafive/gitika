@@ -43,14 +43,14 @@ func (c *fakeClaudeCode) Registration(context.Context) (claudecode.Registration,
 	return c.registration, nil
 }
 
-func (c *fakeClaudeCode) Register(_ context.Context, executable string) error {
+func (c *fakeClaudeCode) Register(_ context.Context, server []string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.calls = append(c.calls, "add "+executable)
+	c.calls = append(c.calls, "add "+server[0])
 	if c.registerErr != nil {
 		return c.registerErr
 	}
-	c.registration = claudecode.Registration{Command: executable, Args: "mcp", Scope: "user"}
+	c.registration = claudecode.Registration{Command: server[0], Args: server[1], Scope: "user"}
 	return nil
 }
 

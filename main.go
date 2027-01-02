@@ -37,6 +37,7 @@ import (
 	"github.com/pantafive/gitika/signin"
 	"github.com/pantafive/gitika/update"
 	"github.com/pantafive/gitika/watch"
+	"github.com/pantafive/gitika/wsl"
 )
 
 const (
@@ -147,7 +148,8 @@ func main() {
 
 	directories := toolDirectories(runtime.GOOS)
 	codexCLI := codex.NewCLI(runtime.GOOS, home, os.Getenv, codex.ExecRunner(home, directories...), codex.ExecTalker(home, directories...))
-	claudeCodeSetup, codexSetup := agentSetups(codexCLI, home, executable, logger)
+	inWSL := wsl.NewSystem(executable, settings.NewStateFile[wsl.Connection](filepath.Join(configDirectory, appDirectory, "wsl.json"), "connected WSL distributions"), logger)
+	claudeCodeSetup, codexSetup := agentSetups(codexCLI, inWSL, home, executable, logger)
 	// `gitika disconnect` is what an uninstaller runs, so that no agent calls a program that is gone.
 	if len(os.Args) > 1 && os.Args[1] == "disconnect" {
 		disconnect(logger, claudeCodeSetup, codexSetup)
@@ -241,7 +243,7 @@ func main() {
 		HourlyLimit: github.GraphQLHourlyLimit,
 		ClaudeCode:  claudeCodeSetup,
 		Codex:       codexSetup,
-		CodexQueue:  codexCLI.Queue,
+		CodexQueue:  inWSL.CodexQueue(codexCLI.Queue),
 		WakeChat:    sessionHost.Wake,
 	})
 	app.RegisterService(application.NewServiceWithOptions(service, application.ServiceOptions{MarshalError: desktop.MarshalFailure}))
@@ -276,7 +278,7 @@ func quitWhenReplaced(app *application.App, tray *desktop.Tray, executable strin
 	app.Quit()
 }
 
-func agentSetups(codexCLI *codex.CLI, home, executable string, logger *slog.Logger) (*claudecode.Setup, *codex.Setup) {
+func agentSetups(codexCLI *codex.CLI, inWSL *wsl.System, home, executable string, logger *slog.Logger) (desktop.AgentSetup[claudecode.Status], desktop.AgentSetup[codex.Status]) {
 	claudeCodeSetup := claudecode.NewSetup(claudecode.SetupOptions{
 		CLI:        claudecode.NewCLI(runtime.GOOS, home, os.Getenv, claudecode.ExecRunner(home, toolDirectories(runtime.GOOS)...)),
 		Settings:   claudecode.NewSettingsFile(home),
@@ -291,6 +293,9 @@ func agentSetups(codexCLI *codex.CLI, home, executable string, logger *slog.Logg
 		GOOS:       runtime.GOOS,
 		Logger:     logger,
 	})
+	if runtime.GOOS == "windows" {
+		return inWSL.ClaudeCode(claudeCodeSetup), inWSL.Codex(codexSetup)
+	}
 	return claudeCodeSetup, codexSetup
 }
 
@@ -360,7 +365,11 @@ func signInMethods(httpClient *http.Client) (map[forge.Kind]signin.Flow, map[for
 func runAgentServer(socketPath string, logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return agentmcp.RunLocal(ctx, agentmcp.LocalOptions{SocketPath: socketPath, Chat: sessionHost.ChatOf(ctx, os.Getppid()), Log: logger})
+	options := agentmcp.LocalOptions{SocketPath: socketPath, Chat: sessionHost.ChatOf(ctx, os.Getppid()), Log: logger}
+	if session, ok := wsl.CurrentSession(); ok {
+		options.Host, options.Process, options.Command = session.Distribution, session.Process, session.Command
+	}
+	return agentmcp.RunLocal(ctx, options)
 }
 
 func gitHubAppSettingsURL() string {
@@ -392,6 +401,11 @@ func runHook(kind string, started time.Time, stateDirectory string, logger *slog
 	defer stop()
 	// Claude Code names the process that runs its hooks and the MCP server, which outlives a /clear.
 	claude, _ := strconv.Atoi(os.Getenv("CLAUDE_PID"))
+	isAlive := func() bool { return claude <= 0 || process.IsRunning(claude) }
+	session, isInWSL := wsl.CurrentSession()
+	if isInWSL {
+		isAlive = wsl.IsAgentRunning
+	}
 	sessions := settings.NewAgentSessionFile(filepath.Join(stateDirectory, agentSessionsFileName))
 	code, err := agentmcp.RunHook(ctx, agentmcp.HookOptions{
 		Kind:      kind,
@@ -401,11 +415,12 @@ func runHook(kind string, started time.Time, stateDirectory string, logger *slog
 		Stderr:    os.Stderr,
 		Directory: filepath.Join(stateDirectory, sessionsDirectoryName),
 		Process:   claude,
+		Host:      session.Distribution,
 		Remembered: func(session string) bool {
 			remembered, err := sessions.Load()
 			return err == nil && slices.ContainsFunc(remembered, func(r agentdelivery.RememberedSession) bool { return r.Session == session })
 		},
-		Alive: func() bool { return claude <= 0 || process.IsRunning(claude) },
+		Alive: isAlive,
 	})
 	if err != nil {
 		logger.Error("hook failed", "error", err)

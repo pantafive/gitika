@@ -167,10 +167,24 @@ func TestToolCallsOfTheMainConversationEndAWaitingStopHook(t *testing.T) {
 	assert.Equal(t, 1, mailbox.Len(), "the event waits for the turn's end")
 }
 
+func TestHooksTellProcessesOfTwoHostsApart(t *testing.T) {
+	directory := hookDirectory(t)
+	const process = 4242
+	here := serveMailbox(t, directory, "here", hookmailbox.ProcessAddress("", process))
+	there := serveMailbox(t, directory, "there", hookmailbox.ProcessAddress("Ubuntu", process))
+	options := reconnectingHook(directory, agentmcp.HookPrompt, `{"session_id":"cleared-session"}`)
+	options.Process, options.Host = process, "Ubuntu"
+
+	outcomeOf(t, runOptionsAsync(t, options))
+
+	assert.True(t, there.Busy())
+	assert.False(t, here.Busy())
+}
+
 func TestHooksFollowTheClaudeCodeProcessAfterClear(t *testing.T) {
 	directory := hookDirectory(t)
 	const process = 4242
-	mailbox := serveMailbox(t, directory, hookSession, hookmailbox.ProcessAddress(process))
+	mailbox := serveMailbox(t, directory, hookSession, hookmailbox.ProcessAddress("", process))
 	// /clear gives the conversation a new session ID; the MCP server keeps the one it started with.
 	cleared := `{"session_id":"cleared-session"}`
 	prompt := reconnectingHook(directory, agentmcp.HookPrompt, cleared)

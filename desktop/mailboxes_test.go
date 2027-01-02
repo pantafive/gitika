@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -150,7 +151,7 @@ func TestSessionMailboxPinProtectsAnAttachmentBeforeHubConnect(t *testing.T) {
 	first := mailboxBackendHello(t, w)
 	first.subscription.Watch(mailboxTopic)
 	w.hub.Publish([]watch.Event{mailboxEvent("queued")})
-	attaching, err := w.mailboxes.acquire(t.Context(), "claude-code", "origin", 0, false)
+	attaching, err := w.mailboxes.acquire(t.Context(), "claude-code", "origin", "", 0, false)
 	require.NoError(t, err)
 	attaching.watching.Store(first.subscription)
 	first.subscription.Close()
@@ -183,7 +184,7 @@ func TestSessionMailboxShutdownReleasesHooksAndRejectsNewAttachments(t *testing.
 	} else if problem, ok := errors.AsType[net.Error](err); ok {
 		assert.False(t, problem.Timeout(), "closing must release the waiting hook at once")
 	}
-	_, err = w.mailboxes.acquire(t.Context(), "claude-code", "origin", 0, false)
+	_, err = w.mailboxes.acquire(t.Context(), "claude-code", "origin", "", 0, false)
 	require.ErrorContains(t, err, "closed")
 }
 
@@ -247,7 +248,7 @@ func TestAnonymousSessionGetsNoMailbox(t *testing.T) {
 
 func TestSessionMailboxAnswersHooksOnlyOnceTheHelloRestoredTheSession(t *testing.T) {
 	w, _ := mailboxBackend(t)
-	slot, err := w.mailboxes.acquire(t.Context(), "claude-code", "origin", 0, true)
+	slot, err := w.mailboxes.acquire(t.Context(), "claude-code", "origin", "", 0, true)
 	require.NoError(t, err)
 	t.Cleanup(func() { w.mailboxes.release(slot) })
 	path, err := hookmailbox.Path(w.mailboxes.directory, "origin")
@@ -277,7 +278,7 @@ func TestClaudeHooksReachTheMailboxByTheProcessThatStartedTheMCPServer(t *testin
 	})
 	require.Empty(t, response.Error)
 	c.subscription.Watch(mailboxTopic)
-	path, err := hookmailbox.Path(w.mailboxes.directory, hookmailbox.ProcessAddress(4242))
+	path, err := hookmailbox.Path(w.mailboxes.directory, hookmailbox.ProcessAddress("", 4242))
 	require.NoError(t, err)
 	conn, err := (&net.Dialer{}).DialContext(t.Context(), "unix", path)
 	require.NoError(t, err)
@@ -310,4 +311,28 @@ func TestASecondSessionOfTheSameProcessStillGetsItsMailboxBySessionID(t *testing
 
 	assert.True(t, second.mailbox.mailbox.Busy())
 	assert.False(t, first.mailbox.mailbox.Busy())
+}
+
+func TestCodexOfAnotherHostIsWokenThere(t *testing.T) {
+	w, _ := mailboxBackend(t)
+	woken := make(chan string, 1)
+	w.mailboxes.queue = func(_ context.Context, host, thread, _ string) error {
+		woken <- host + "/" + thread
+		return nil
+	}
+	c := mailboxBackendConnection(w)
+	response := c.handle(t.Context(), agentwire.Request{
+		Op: agentwire.OpHello, Client: "codex", Session: "thread-1", Host: "Ubuntu", SessionSnapshot: &watch.SessionSnapshot{},
+	})
+	require.Empty(t, response.Error)
+	c.subscription.Watch(mailboxTopic)
+
+	c.mailbox.mailbox.Push(hookmailbox.Entry{Event: watch.Event{Summary: "a comment"}})
+
+	select {
+	case got := <-woken:
+		assert.Equal(t, "Ubuntu/thread-1", got)
+	case <-time.After(10 * time.Second):
+		t.Fatal("nothing woke the session")
+	}
 }

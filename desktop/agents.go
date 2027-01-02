@@ -707,7 +707,7 @@ func (c *agentConnection) hello(ctx context.Context, request agentwire.Request) 
 	if c.session != "" {
 		var err error
 		// Pin before Connect: a sibling closing must not retire this attachment's listener.
-		c.mailbox, err = c.watch.mailboxes.acquire(ctx, c.client, c.session, request.Process, request.SessionSnapshot != nil)
+		c.mailbox, err = c.watch.mailboxes.acquire(ctx, c.client, c.session, request.Host, request.Process, request.SessionSnapshot != nil)
 		if err != nil {
 			response.Error = err.Error()
 			return response

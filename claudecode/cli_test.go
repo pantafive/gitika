@@ -67,7 +67,7 @@ func TestStatusOf(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, statusOf(tc.facts, thisBuild, ours))
+			assert.Equal(t, tc.want, statusOf(tc.facts, []string{thisBuild, "mcp"}, ours))
 		})
 	}
 }
@@ -124,7 +124,7 @@ func TestNewCLI_TakesAnyFileOnWindows(t *testing.T) {
 	runner := &scriptedRunner{}
 	cli := NewCLI("windows", home, func(string) string { return "" }, runner.run)
 
-	require.NoError(t, cli.Register(t.Context(), thisBuild))
+	require.NoError(t, cli.Register(t.Context(), []string{thisBuild, "mcp"}))
 
 	assert.Equal(t, []string{claude + " --bare mcp add --scope user gitika -- " + thisBuild + " mcp"}, runner.calls)
 }

@@ -24,7 +24,7 @@ type sessionMailboxes struct {
 	// hold is how long events wait for an idle session before they are delivered; zero means two seconds.
 	hold time.Duration
 	// queue starts a turn of an idle Codex session with a message; nil leaves Codex sessions without delivery.
-	queue  func(ctx context.Context, thread, message string) error
+	queue  func(ctx context.Context, host, thread, message string) error
 	logger *slog.Logger
 	slots  map[mailboxKey]*sessionMailbox
 	closed bool
@@ -52,8 +52,9 @@ type sessionMailbox struct {
 
 // acquire pins the session's mailbox. restored tells a session found again after the app or its connection restarted
 // from one whose first tool call is in progress, and so in a turn. process is the Claude Code process that started the
-// MCP server, whose hooks find the mailbox by it; zero leaves the session ID their only way.
-func (m *sessionMailboxes) acquire(ctx context.Context, client, session string, process int, restored bool) (*sessionMailbox, error) {
+// MCP server, whose hooks find the mailbox by it; zero leaves the session ID their only way. host is the system the session runs on
+// when it is not this one.
+func (m *sessionMailboxes) acquire(ctx context.Context, client, session, host string, process int, restored bool) (*sessionMailbox, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -71,7 +72,7 @@ func (m *sessionMailboxes) acquire(ctx context.Context, client, session string, 
 		m.slots = make(map[mailboxKey]*sessionMailbox)
 	}
 	if slot.mailbox == nil {
-		if err := m.open(ctx, slot, process, restored); err != nil {
+		if err := m.open(ctx, slot, host, process, restored); err != nil {
 			return nil, err
 		}
 	}
@@ -84,7 +85,7 @@ func (m *sessionMailboxes) acquire(ctx context.Context, client, session string, 
 // its ID when /clear gives the conversation a new session ID. Both clients' IDs are random UUIDs, and a live socket
 // of the same address makes the second listener fail rather than take it over. Hooks wait in the listeners' backlog
 // until serve.
-func (m *sessionMailboxes) open(ctx context.Context, slot *sessionMailbox, process int, restored bool) error {
+func (m *sessionMailboxes) open(ctx context.Context, slot *sessionMailbox, host string, process int, restored bool) error {
 	if m.directory == "" {
 		return errors.New("agent sessions directory is unavailable")
 	}
@@ -98,7 +99,7 @@ func (m *sessionMailboxes) open(ctx context.Context, slot *sessionMailbox, proce
 		options.Queue.Busy = !restored
 		thread := slot.key.session
 		options.Codex = &hookmailbox.CodexWake{
-			Send:   func(ctx context.Context, message string) error { return m.queue(ctx, thread, message) },
+			Send:   func(ctx context.Context, message string) error { return m.queue(ctx, host, thread, message) },
 			Report: slot.reportDelivery,
 		}
 	}
@@ -109,7 +110,7 @@ func (m *sessionMailboxes) open(ctx context.Context, slot *sessionMailbox, proce
 	listeners := []net.Listener{listener}
 	if slot.key.client != "codex" && process > 0 {
 		// Another session of the same process may still hold its address; hooks then find this one by session ID.
-		byProcess, err := hookmailbox.Listen(ctx, m.directory, hookmailbox.ProcessAddress(process))
+		byProcess, err := hookmailbox.Listen(ctx, m.directory, hookmailbox.ProcessAddress(host, process))
 		if err == nil {
 			listeners = append(listeners, byProcess)
 		} else if m.logger != nil {

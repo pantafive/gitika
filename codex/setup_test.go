@@ -30,12 +30,12 @@ type fakeCodex struct {
 
 func (f *fakeCodex) Registration(context.Context) (Registration, error) { return f.registration, f.err }
 
-func (f *fakeCodex) Register(_ context.Context, executable string) error {
+func (f *fakeCodex) Register(_ context.Context, server []string) error {
 	if f.registering != nil {
 		f.registering()
 	}
-	f.added = append(f.added, executable)
-	f.registration = Registration{Command: executable, Args: []string{mcpSubcommand}}
+	f.added = append(f.added, server[0])
+	f.registration = Registration{Command: server[0], Args: server[1:]}
 	return nil
 }
 

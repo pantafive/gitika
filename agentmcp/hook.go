@@ -53,6 +53,8 @@ type HookOptions struct {
 	Directory string
 	// Process is the Claude Code process that runs the hook, CLAUDE_PID; zero when Claude Code does not name it.
 	Process int
+	// Host is the system that runs the hook when it is not the app's own.
+	Host string
 	// Alive reports whether the Claude Code process still runs; nil means it does.
 	Alive func() bool
 	// Remembered reports whether the app keeps watches for a session, so a Stop hook that finds no mailbox waits for
@@ -137,7 +139,7 @@ func RunHook(ctx context.Context, opts HookOptions) (code int, err error) {
 func mailboxPaths(opts HookOptions, session string) []string {
 	var addresses []string
 	if opts.Process > 0 && opts.Kind != HookCodexPrompt && opts.Kind != HookCodexStop {
-		addresses = append(addresses, hookmailbox.ProcessAddress(opts.Process))
+		addresses = append(addresses, hookmailbox.ProcessAddress(opts.Host, opts.Process))
 	}
 	addresses = append(addresses, session)
 	var paths []string

@@ -71,9 +71,9 @@ func Path(directory, session string) (string, error) {
 }
 
 // ProcessAddress names the mailbox of the Claude Code process pid, which its hooks reach by CLAUDE_PID whatever
-// session ID /clear gave the conversation.
-func ProcessAddress(pid int) string {
-	return "claude-process:" + strconv.Itoa(pid)
+// session ID /clear gave the conversation. Hosts number their processes apart; host is empty for this system.
+func ProcessAddress(host string, pid int) string {
+	return "claude-process:" + host + strconv.Itoa(pid)
 }
 
 // Listen exclusively owns the socket of a session or process address. Only a refused connection to an unchanged

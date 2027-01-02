@@ -612,7 +612,7 @@ type setup struct {
 	claudeCode             *fakeClaudeCode
 	codex                  *fakeCodex
 	// codexQueue receives what Gitika queues into a Codex session; nil leaves Codex sessions without delivery.
-	codexQueue func(ctx context.Context, thread, message string) error
+	codexQueue func(ctx context.Context, host, thread, message string) error
 	// wakeChat receives what Gitika sends to a stopped chat.
 	wakeChat func(ctx context.Context, chat, message string) error
 	// claudeSettings, when set, is ~/.claude/settings.json before the service starts.
@@ -646,7 +646,7 @@ func (s setup) newReleases() desktop.Releases {
 }
 
 // recordQueued stands in for `codex queue`: it records the message for nextQueued and always succeeds.
-func (h *harness) recordQueued(_ context.Context, thread, message string) error {
+func (h *harness) recordQueued(_ context.Context, _, thread, message string) error {
 	select {
 	case h.queued <- queuedMessage{thread: thread, message: message}:
 	default:

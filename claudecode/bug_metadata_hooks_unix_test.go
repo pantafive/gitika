@@ -41,7 +41,7 @@ esac
 	registration, err := cli.Registration(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, claudecode.Registration{Command: thisBuild, Args: "mcp", Scope: "user"}, registration)
-	require.NoError(t, cli.Register(t.Context(), thisBuild))
+	require.NoError(t, cli.Register(t.Context(), []string{thisBuild, "mcp"}))
 	require.NoError(t, cli.Unregister(t.Context(), "user"))
 	assert.NoFileExists(t, binary+".hook-ran")
 	workingDirectory, err := os.ReadFile(binary + ".cwd")

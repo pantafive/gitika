@@ -513,15 +513,28 @@ const (
 	dirMode  = 0o700
 )
 
+// Disk is where a hook file lies when it is not on this system's own.
+type Disk interface {
+	ReadFile(path string) ([]byte, error)
+	// WriteFile replaces the file by rename; an existing one keeps its permissions.
+	WriteFile(path string, data []byte) error
+}
+
 // File is a hook file on disk; a missing file reads as empty.
 type File struct {
 	Path string
+	// Disk holds the file; nil means this system's own.
+	Disk Disk
 	// Name is how errors name the file, such as Claude Code settings.
 	Name string
 }
 
 func (f File) Read() ([]byte, error) {
-	data, err := os.ReadFile(f.Path)
+	read := os.ReadFile
+	if f.Disk != nil {
+		read = f.Disk.ReadFile
+	}
+	data, err := read(f.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -533,7 +546,11 @@ func (f File) Read() ([]byte, error) {
 
 // Write replaces the file by rename so the agent never reads it half-written.
 func (f File) Write(data []byte) error {
-	if err := settings.WriteAtomically(f.Path, data, fileMode, dirMode); err != nil {
+	write := func(path string, data []byte) error { return settings.WriteAtomically(path, data, fileMode, dirMode) }
+	if f.Disk != nil {
+		write = f.Disk.WriteFile
+	}
+	if err := write(f.Path, data); err != nil {
 		return fmt.Errorf("write %s: %w", f.Name, err)
 	}
 	return nil

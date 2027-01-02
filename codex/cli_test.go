@@ -96,7 +96,7 @@ func TestRegistrationReadsTheStdioCommand(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"mcp", "get", "gitika", "--json"}, runner.runs[0].args)
-	assert.True(t, registration.runs("/Applications/Gitika.app/Contents/MacOS/gitika"))
+	assert.True(t, registration.runs([]string{"/Applications/Gitika.app/Contents/MacOS/gitika", "mcp"}))
 }
 
 func TestRegistrationIsEmptyWhenCodexHasNone(t *testing.T) {
@@ -111,7 +111,7 @@ func TestRegistrationIsEmptyWhenCodexHasNone(t *testing.T) {
 func TestRegisterAddsTheServerWithItsCommand(t *testing.T) {
 	runner := &scriptedRunner{}
 
-	require.NoError(t, testCLI(runner, nil).Register(t.Context(), "/Applications/Gitika.app/Contents/MacOS/gitika"))
+	require.NoError(t, testCLI(runner, nil).Register(t.Context(), []string{"/Applications/Gitika.app/Contents/MacOS/gitika", "mcp"}))
 
 	assert.Equal(t, []string{"mcp", "add", "gitika", "--", "/Applications/Gitika.app/Contents/MacOS/gitika", "mcp"}, runner.runs[0].args)
 }

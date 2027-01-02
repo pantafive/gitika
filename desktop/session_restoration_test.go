@@ -81,7 +81,7 @@ func TestAppRestartRestoresOnlyDesiredWatchesWithExclusionsAndEffectiveFilters(t
 		now: time.Now, settings: profile, agentSocket: path, watcher: newWatcher(),
 		tokens:    map[forge.AccountID]string{janeOnGitHub.ID: "ghp-example"},
 		providers: map[forge.AccountID]*fakeProvider{janeOnGitHub.ID: newProvider()},
-		codexQueue: func(_ context.Context, thread, message string) error {
+		codexQueue: func(_ context.Context, _, thread, message string) error {
 			if thread == codexThread {
 				queued <- message
 			}
