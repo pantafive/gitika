@@ -3,15 +3,16 @@ package desktop
 import (
 	"context"
 
+	"github.com/pantafive/gitika/agenthooks"
 	"github.com/pantafive/gitika/codex"
 )
 
 func (s *Service) ConnectCodex() error {
-	return s.withCodex(AgentSetup[codex.Status].Connect)
+	return s.withCodex(agenthooks.Setup[codex.Status].Connect)
 }
 
 func (s *Service) DisconnectCodex() error {
-	return s.withCodex(AgentSetup[codex.Status].Disconnect)
+	return s.withCodex(agenthooks.Setup[codex.Status].Disconnect)
 }
 
 // RetryCodex repeats the Connect or Disconnect that failed, or reads the setup again when none did.
@@ -22,7 +23,7 @@ func (s *Service) RetryCodex() error {
 	})
 }
 
-func (s *Service) withCodex(change func(AgentSetup[codex.Status], context.Context) error) error {
+func (s *Service) withCodex(change func(agenthooks.Setup[codex.Status], context.Context) error) error {
 	ctx, cancel := context.WithTimeout(s.context(), s.deps.FetchTimeout)
 	defer cancel()
 	err := change(s.deps.Codex, ctx)

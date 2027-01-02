@@ -5,6 +5,7 @@ package agenthooks
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -512,6 +513,15 @@ const (
 	fileMode = 0o600
 	dirMode  = 0o700
 )
+
+// Setup connects Gitika to one coding agent, wherever a person runs it.
+type Setup[Status any] interface {
+	Connect(ctx context.Context) error
+	Disconnect(ctx context.Context) error
+	Status(ctx context.Context) Status
+	ServerCommand() string
+	HookSettings() string
+}
 
 // Disk is where a hook file lies when it is not on this system's own.
 type Disk interface {

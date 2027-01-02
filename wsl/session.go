@@ -12,11 +12,10 @@ import (
 	"github.com/pantafive/gitika/agenthooks"
 )
 
-// The variables an agent's commands hand to the Windows program, which gets none of the distribution's by itself.
+// The variables that tell the Windows program about the distribution.
 const (
 	distributionVariable = "GITIKA_WSL"
 	pathVariable         = "GITIKA_PATH"
-	handedOn             = distributionVariable + ":" + pathVariable + ":CLAUDE_PID:CLAUDE_CODE_SESSION_ID:USER"
 )
 
 // server is how an agent in the distribution starts the MCP server. Claude Code names its process to hooks alone; for
@@ -30,8 +29,10 @@ func (p *place) hook(kind string) string {
 	return "[ ! -x " + agenthooks.ShellQuote(p.program) + " ] || exec env " + p.start() + " " + agenthooks.Subcommand + " " + kind
 }
 
+// start names the variables in WSLENV, without which the Windows program gets none of them.
 func (p *place) start() string {
-	return distributionVariable + "=" + agenthooks.ShellQuote(p.distribution) + ` WSLENV="$WSLENV:` + handedOn + `" ` + agenthooks.ShellQuote(p.program)
+	return distributionVariable + "=" + agenthooks.ShellQuote(p.distribution) +
+		` WSLENV="$WSLENV:` + distributionVariable + ":" + pathVariable + `:CLAUDE_PID:CLAUDE_CODE_SESSION_ID:USER" ` + agenthooks.ShellQuote(p.program)
 }
 
 // Session is the agent session in a distribution that started this program.
@@ -39,13 +40,12 @@ type Session struct {
 	Distribution string
 	// Process is the agent's, as the distribution numbers it.
 	Process int
-	command func(ctx context.Context, arguments ...string) *exec.Cmd
 }
 
 // CurrentSession reports false when Windows itself started this program.
 func CurrentSession() (Session, bool) {
 	agent, _ := strconv.Atoi(os.Getenv("CLAUDE_PID"))
-	session := Session{Distribution: os.Getenv(distributionVariable), Process: agent, command: command}
+	session := Session{Distribution: os.Getenv(distributionVariable), Process: agent}
 	return session, session.Distribution != ""
 }
 
@@ -55,11 +55,8 @@ func (s Session) Command(ctx context.Context, directory string, arguments ...str
 	if user := os.Getenv("USER"); user != "" {
 		words = append(words, "-u", user)
 	}
-	words = append(words, "--cd", directory, "-e", "env", "PATH="+os.Getenv(pathVariable))
-	if arguments[0] == "git" {
-		words = append(words, "LC_ALL=C")
-	}
-	return s.command(ctx, slices.Concat(words, arguments)...)
+	words = append(words, "--cd", directory, "-e", "env", "PATH="+os.Getenv(pathVariable), "LC_ALL=C")
+	return command(ctx, slices.Concat(words, arguments)...)
 }
 
 // IsAgentRunning looks for the agent's process among the distribution's files, because this program outlives the Linux

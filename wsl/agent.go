@@ -10,32 +10,25 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/pantafive/gitika/agenthooks"
 	"github.com/pantafive/gitika/claudecode"
 	"github.com/pantafive/gitika/codex"
 )
 
-type setup[Status any] interface {
-	Connect(ctx context.Context) error
-	Disconnect(ctx context.Context) error
-	Status(ctx context.Context) Status
-	ServerCommand() string
-	HookSettings() string
-}
-
 // Agent is one coding agent on Windows and in the distributions, which a person connects and disconnects as one.
 type Agent[Status interface{ With(string, Status) Status }] struct {
 	// The one on Windows, whose commands are also those shown for connecting by hand.
-	setup[Status]
+	agenthooks.Setup[Status]
 	name     string
 	system   *System
 	notFound error
-	in       func(*place) setup[Status]
+	in       func(*place) agenthooks.Setup[Status]
 }
 
 func (s *System) ClaudeCode(onWindows *claudecode.Setup) *Agent[claudecode.Status] {
 	return &Agent[claudecode.Status]{
-		setup: onWindows, name: "claude-code", system: s, notFound: claudecode.ErrNotFound,
-		in: func(p *place) setup[claudecode.Status] {
+		Setup: onWindows, name: "claude-code", system: s, notFound: claudecode.ErrNotFound,
+		in: func(p *place) agenthooks.Setup[claudecode.Status] {
 			settings := claudecode.NewSettingsFile(p.home)
 			settings.Disk = p
 			return claudecode.NewSetup(claudecode.SetupOptions{
@@ -48,8 +41,8 @@ func (s *System) ClaudeCode(onWindows *claudecode.Setup) *Agent[claudecode.Statu
 
 func (s *System) Codex(onWindows *codex.Setup) *Agent[codex.Status] {
 	return &Agent[codex.Status]{
-		setup: onWindows, name: "codex", system: s, notFound: codex.ErrNotFound,
-		in: func(p *place) setup[codex.Status] {
+		Setup: onWindows, name: "codex", system: s, notFound: codex.ErrNotFound,
+		in: func(p *place) agenthooks.Setup[codex.Status] {
 			return codex.NewSetup(codex.SetupOptions{
 				CLI: p.codexCLI(), Home: p.codexHome, Disk: p, Executable: p.program, Server: p.server(), Hook: p.hook, Logger: s.Logger,
 			})
@@ -82,28 +75,24 @@ func (s *System) CodexQueue(onWindows func(ctx context.Context, thread, message 
 // running are the distributions that can have the agent. One that starts no Windows programs is none of them: its owner
 // turned that off, and the agents elsewhere must not look broken for it.
 func (a *Agent[Status]) running(ctx context.Context) []*place {
-	return slices.DeleteFunc(a.system.places(ctx, a.system.running(ctx)), func(p *place) bool { return !p.startsWindowsPrograms })
+	return slices.DeleteFunc(a.system.places(ctx, a.system.running(ctx)), func(p *place) bool { return p.program == "" })
 }
 
 func (a *Agent[Status]) Status(ctx context.Context) Status {
-	var status Status
-	var onWindows sync.WaitGroup
-	onWindows.Go(func() { status = a.setup.Status(ctx) })
-	places := a.running(ctx)
-	inside := make([]Status, len(places))
-	for index, p := range places {
-		inside[index] = a.in(p).Status(ctx)
-	}
-	onWindows.Wait()
-	for index, p := range places {
-		status = status.With(p.distribution, inside[index])
+	var places []*place
+	var look sync.WaitGroup
+	look.Go(func() { places = a.running(ctx) })
+	status := a.Setup.Status(ctx)
+	look.Wait()
+	for _, p := range places {
+		status = status.With(p.distribution, a.in(p).Status(ctx))
 	}
 	return status
 }
 
 // Connect connects the agent wherever it is installed and runs; it fails as not found only when that is nowhere.
 func (a *Agent[Status]) Connect(ctx context.Context) error {
-	err := a.setup.Connect(ctx)
+	err := a.Setup.Connect(ctx)
 	isFound := !errors.Is(err, a.notFound)
 	if !isFound {
 		err = nil
@@ -130,7 +119,7 @@ func (a *Agent[Status]) Connect(ctx context.Context) error {
 // Disconnect also starts a stopped distribution the agent was connected in, to remove what Gitika wrote there. One that
 // was unregistered took it along.
 func (a *Agent[Status]) Disconnect(ctx context.Context) error {
-	err := a.setup.Disconnect(ctx)
+	err := a.Setup.Disconnect(ctx)
 	connected := a.system.connected(a.name)
 	distributions := a.system.running(ctx)
 	registered := a.system.Registered()

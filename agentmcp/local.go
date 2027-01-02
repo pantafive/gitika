@@ -32,12 +32,15 @@ func RunLocal(ctx context.Context, options LocalOptions) error {
 	if options.Host == "" {
 		options.Process, options.Command = os.Getppid(), commandHere
 	}
+	run := func(ctx context.Context, directory string, arguments ...string) ([]byte, error) {
+		return runRepositoryCommand(ctx, options.Command, directory, arguments...)
+	}
 	return Run(ctx, Options{
 		Stdin: os.Stdin, Stdout: os.Stdout, Log: options.Log, Session: os.Getenv("CLAUDE_CODE_SESSION_ID"),
 		Process:    options.Process,
 		Host:       options.Host,
 		Chat:       options.Chat,
-		Repository: &codex.Repository{Run: repositoryCommands(options.Command), Now: time.Now, Interval: 30 * time.Second},
+		Repository: &codex.Repository{Run: run, Now: time.Now, Interval: 30 * time.Second},
 		Dial: func() (net.Conn, error) {
 			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", options.SocketPath)
 		},
@@ -56,19 +59,14 @@ func commandHere(ctx context.Context, directory string, arguments ...string) *ex
 	return command
 }
 
-func repositoryCommands(start func(ctx context.Context, directory string, arguments ...string) *exec.Cmd) func(context.Context, string, ...string) ([]byte, error) {
-	return func(ctx context.Context, directory string, arguments ...string) ([]byte, error) {
-		ctx, cancel := context.WithTimeout(ctx, repositoryCommandTimeout)
-		defer cancel()
-		return outputOf(ctx, start(ctx, directory, arguments...))
-	}
-}
-
-func outputOf(ctx context.Context, command *exec.Cmd) ([]byte, error) {
+func runRepositoryCommand(ctx context.Context, command func(ctx context.Context, directory string, arguments ...string) *exec.Cmd, directory string, arguments ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, repositoryCommandTimeout)
+	defer cancel()
+	started := command(ctx, directory, arguments...)
 	// glab writes notices of its own updates to stderr even when it succeeds.
 	var problems bytes.Buffer
-	command.Stderr = &problems
-	output, err := command.Output()
+	started.Stderr = &problems
+	output, err := started.Output()
 	if err != nil {
 		output = append(output, problems.Bytes()...)
 		if cause := ctx.Err(); cause != nil {

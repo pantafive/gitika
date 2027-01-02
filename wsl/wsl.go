@@ -14,28 +14,23 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/pantafive/gitika/agenthooks"
 	"github.com/pantafive/gitika/process"
 	"github.com/pantafive/gitika/redact"
+	"github.com/pantafive/gitika/settings"
 )
 
-// A distribution that does not answer must not hold up the others or the window.
-const probeTimeout = 20 * time.Second
+// WSL or a distribution that does not answer must not hold up the others or the window.
+const answerTimeout = 20 * time.Second
 
 // Connection is an agent that Gitika is connected to in a distribution.
 type Connection struct {
 	Distribution string `json:"distribution"`
 	Agent        string `json:"agent"`
-}
-
-// Connections keeps them across restarts, so a distribution that is stopped by then can still be disconnected.
-type Connections interface {
-	Load() ([]Connection, error)
-	Save(connections []Connection) error
 }
 
 // System is the WSL of this computer.
@@ -45,14 +40,15 @@ type System struct {
 	// Command is wsl.exe with arguments.
 	Command func(ctx context.Context, arguments ...string) *exec.Cmd
 	// Executable is Gitika's own, as Windows names it.
-	Executable  string
-	Connections Connections
+	Executable string
+	// Connections are kept across restarts, so a distribution that is stopped by then can still be disconnected.
+	Connections *settings.StateFile[Connection]
 	Logger      *slog.Logger
 
 	saves sync.Mutex
 }
 
-func NewSystem(executable string, connections Connections, logger *slog.Logger) *System {
+func NewSystem(executable string, connections *settings.StateFile[Connection], logger *slog.Logger) *System {
 	return &System{Registered: registered, Command: command, Executable: executable, Connections: connections, Logger: logger}
 }
 
@@ -69,6 +65,8 @@ func (s *System) running(ctx context.Context) []string {
 	if len(all) == 0 {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, answerTimeout)
+	defer cancel()
 	// It fails when none runs.
 	output, err := s.Command(ctx, "--list", "--running", "--quiet").Output()
 	if err != nil {
@@ -84,12 +82,12 @@ type place struct {
 	system       *System
 	distribution string
 	// path is the PATH of the person's own shell, where version managers add theirs.
-	path                  string
-	home                  string
-	program               string
-	claude, claudeHome    string
-	codex, codexHome      string
-	startsWindowsPrograms bool
+	path string
+	home string
+	// program is Gitika's own there, empty where no Windows program starts.
+	program            string
+	claude, claudeHome string
+	codex, codexHome   string
 }
 
 // probe asks the person's shell as a terminal would start it, since many installers of node add it only there. A
@@ -106,12 +104,13 @@ echo "gitika:claudeHome=${CLAUDE_CONFIG_DIR:-$HOME}"
 echo "gitika:codex=$(here codex)"
 echo "gitika:codexHome=${CODEX_HOME:-$HOME/.codex}"'
 GITIKA_ASK=$ask "${SHELL:-/bin/sh}" -lic 'exec sh -c "$GITIKA_ASK"' </dev/null 2>/dev/null
-program=$(wslpath -u "$1") && timeout 5 "$program" hook </dev/null >/dev/null 2>&1 && echo "gitika:starts=yes"
-echo "gitika:program=$program"
+if program=$(wslpath -u "$1") && timeout 5 "$program" hook </dev/null >/dev/null 2>&1; then
+	echo "gitika:program=$program"
+fi
 `
 
 func (s *System) look(ctx context.Context, distribution string) (*place, error) {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, answerTimeout)
 	defer cancel()
 	cmd := s.Command(ctx, "-d", distribution, "--cd", "~", "-e", "sh", "-s", "--", s.Executable)
 	cmd.Stdin = strings.NewReader(probe)
@@ -126,9 +125,7 @@ func (s *System) look(ctx context.Context, distribution string) (*place, error) 
 	}
 	for line := range strings.Lines(string(output)) {
 		key, value, _ := strings.Cut(strings.TrimPrefix(strings.TrimRight(line, "\r\n"), "gitika:"), "=")
-		if key == "starts" {
-			p.startsWindowsPrograms = true
-		} else if target := values[key]; target != nil {
+		if target := values[key]; target != nil {
 			*target = value
 		}
 	}
@@ -201,10 +198,6 @@ func (p *place) run(ctx context.Context, name string, arguments ...string) ([]by
 
 // The disk of a distribution is read and written by its own programs: through its network folder Windows would lose the
 // permissions and follow no link.
-var _ agenthooks.Disk = (*place)(nil)
-
-const fileTimeout = 10 * time.Second
-
 func (p *place) ReadFile(name string) ([]byte, error) {
 	// An empty answer is a missing file, which a caller reads alike.
 	output, err := p.file(nil, `[ ! -e "$1" ] || { echo; cat -- "$1"; }`, name)
@@ -214,6 +207,8 @@ func (p *place) ReadFile(name string) ([]byte, error) {
 	return bytes.TrimPrefix(output, []byte("\n")), err
 }
 
+// WriteFile replaces the file only once all of the new one arrived: where wsl.exe dies, its end looks like the end of the
+// data.
 func (p *place) WriteFile(name string, data []byte) error {
 	_, err := p.file(data, `set -e
 mkdir -p -m 700 -- "$(dirname -- "$1")"
@@ -223,14 +218,15 @@ new=$(mktemp -- "$file.XXXXXX")
 trap 'rm -f -- "$new"' EXIT
 [ ! -e "$file" ] || cp -p -- "$file" "$new"
 cat >"$new"
+[ "$(wc -c <"$new")" -eq "$2" ]
 mv -f -- "$new" "$file"`, name)
 	return err
 }
 
 func (p *place) file(input []byte, script, name string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), fileTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), answerTimeout)
 	defer cancel()
-	cmd := p.command(ctx, "sh", "-c", script, "sh", filepath.ToSlash(name))
+	cmd := p.command(ctx, "sh", "-c", script, "sh", filepath.ToSlash(name), strconv.Itoa(len(input)))
 	cmd.Stdin = bytes.NewReader(input)
 	output, err := cmd.Output()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {

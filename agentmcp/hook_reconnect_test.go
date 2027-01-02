@@ -171,14 +171,16 @@ func TestHooksTellProcessesOfTwoHostsApart(t *testing.T) {
 	directory := hookDirectory(t)
 	const process = 4242
 	here := serveMailbox(t, directory, "here", hookmailbox.ProcessAddress("", process))
-	there := serveMailbox(t, directory, "there", hookmailbox.ProcessAddress("Ubuntu", process))
+	similar := serveMailbox(t, directory, "similar", hookmailbox.ProcessAddress("Debian", 14242))
+	there := serveMailbox(t, directory, "there", hookmailbox.ProcessAddress("Debian1", process))
 	options := reconnectingHook(directory, agentmcp.HookPrompt, `{"session_id":"cleared-session"}`)
-	options.Process, options.Host = process, "Ubuntu"
+	options.Process, options.Host = process, "Debian1"
 
 	outcomeOf(t, runOptionsAsync(t, options))
 
 	assert.True(t, there.Busy())
 	assert.False(t, here.Busy())
+	assert.False(t, similar.Busy())
 }
 
 func TestHooksFollowTheClaudeCodeProcessAfterClear(t *testing.T) {

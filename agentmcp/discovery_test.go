@@ -22,7 +22,7 @@ func repositoryProbe(t *testing.T) *codex.Repository {
 			if arguments[0] != "git" {
 				t.Fatalf("no-branch discovery contacted %s", arguments[0])
 			}
-			return repositoryCommands(commandHere)(ctx, directory, arguments...)
+			return runRepositoryCommand(ctx, commandHere, directory, arguments...)
 		},
 		Now: time.Now, Interval: time.Minute,
 	}
@@ -48,7 +48,7 @@ func isolateGit(t *testing.T, directory string) {
 
 func gitProbe(t *testing.T, directory string, arguments ...string) {
 	t.Helper()
-	_, err := repositoryCommands(commandHere)(t.Context(), directory, append([]string{"git"}, arguments...)...)
+	_, err := runRepositoryCommand(t.Context(), commandHere, directory, append([]string{"git"}, arguments...)...)
 	require.NoError(t, err)
 }
 
@@ -113,7 +113,7 @@ func TestDiscoveryPreservesMissingExecutableAndCancellation(t *testing.T) {
 }
 
 func TestRepositoryCommandKeepsNoticesOutOfTheAnswer(t *testing.T) {
-	answer, err := repositoryCommands(commandHere)(t.Context(), t.TempDir(), "sh", "-c", "echo '[]'; echo 'Update available' >&2")
+	answer, err := runRepositoryCommand(t.Context(), commandHere, t.TempDir(), "sh", "-c", "echo '[]'; echo 'Update available' >&2")
 	require.NoError(t, err)
 	assert.Equal(t, "[]\n", string(answer))
 }
@@ -126,7 +126,7 @@ func TestBugDiscoveryResumesAfterRemoteIsAdded(t *testing.T) {
 	repository := codex.Repository{
 		Run: func(ctx context.Context, directory string, arguments ...string) ([]byte, error) {
 			if arguments[0] == "git" {
-				return repositoryCommands(commandHere)(ctx, directory, arguments...)
+				return runRepositoryCommand(ctx, commandHere, directory, arguments...)
 			}
 			return []byte(`[{"url":"https://github.com/octo-org/rocket/pull/12"}]`), nil
 		},

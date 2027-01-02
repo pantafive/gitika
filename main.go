@@ -24,6 +24,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
 	"github.com/pantafive/gitika/agentdelivery"
+	"github.com/pantafive/gitika/agenthooks"
 	"github.com/pantafive/gitika/agentmcp"
 	"github.com/pantafive/gitika/attention"
 	"github.com/pantafive/gitika/claudecode"
@@ -278,7 +279,7 @@ func quitWhenReplaced(app *application.App, tray *desktop.Tray, executable strin
 	app.Quit()
 }
 
-func agentSetups(codexCLI *codex.CLI, inWSL *wsl.System, home, executable string, logger *slog.Logger) (desktop.AgentSetup[claudecode.Status], desktop.AgentSetup[codex.Status]) {
+func agentSetups(codexCLI *codex.CLI, inWSL *wsl.System, home, executable string, logger *slog.Logger) (agenthooks.Setup[claudecode.Status], agenthooks.Setup[codex.Status]) {
 	claudeCodeSetup := claudecode.NewSetup(claudecode.SetupOptions{
 		CLI:        claudecode.NewCLI(runtime.GOOS, home, os.Getenv, claudecode.ExecRunner(home, toolDirectories(runtime.GOOS)...)),
 		Settings:   claudecode.NewSettingsFile(home),
@@ -303,12 +304,13 @@ func disconnect(logger *slog.Logger, agents ...interface {
 	Disconnect(ctx context.Context) error
 },
 ) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
 	for _, agent := range agents {
+		// Each has its own time: a WSL that hangs for one must not leave the other connected on Windows.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		if err := agent.Disconnect(ctx); err != nil {
 			logger.Error("an agent stays connected", "error", err)
 		}
+		cancel()
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 
 	"github.com/pantafive/gitika/claudecode"
 	"github.com/pantafive/gitika/codex"
+	"github.com/pantafive/gitika/settings"
 	"github.com/pantafive/gitika/wsl"
 )
 
@@ -83,14 +84,6 @@ func fakeAgent(name string, arguments []string) {
 	}
 }
 
-type connections struct{ list []wsl.Connection }
-
-func (c *connections) Load() ([]wsl.Connection, error) { return slices.Clone(c.list), nil }
-func (c *connections) Save(list []wsl.Connection) error {
-	c.list = list
-	return nil
-}
-
 // computer stands in for wsl.exe: a distribution is a home folder, and its programs run here.
 type computer struct {
 	t          *testing.T
@@ -99,12 +92,15 @@ type computer struct {
 	running    []string
 	calls      int
 	started    []string
-	known      connections
 }
 
 func newComputer(t *testing.T) *computer {
 	t.Helper()
 	return &computer{t: t, root: t.TempDir()}
+}
+
+func (c *computer) known() *settings.StateFile[wsl.Connection] {
+	return settings.NewStateFile[wsl.Connection](filepath.Join(c.root, "wsl.json"), "connected WSL distributions")
 }
 
 func (c *computer) home(name string) string { return filepath.Join(c.root, name) }
@@ -154,7 +150,7 @@ func (c *computer) command(ctx context.Context, arguments ...string) *exec.Cmd {
 func (c *computer) system() *wsl.System {
 	return &wsl.System{
 		Registered: func() []string { return c.registered }, Command: c.command, Executable: `C:\Users\jane\Gitika\gitika.exe`,
-		Connections: &c.known, Logger: slog.New(slog.DiscardHandler),
+		Connections: c.known(), Logger: slog.New(slog.DiscardHandler),
 	}
 }
 
@@ -244,7 +240,9 @@ func TestSettingsInADistributionAreKept(t *testing.T) {
 	require.NoError(t, agent.Disconnect(t.Context()))
 	assert.JSONEq(t, own, read(t, dotfile))
 	assert.NoFileExists(t, c.home("Ubuntu")+"/claude-server.json")
-	assert.Empty(t, c.known.list)
+	known, err := c.known().Load()
+	require.NoError(t, err)
+	assert.Empty(t, known)
 	files, err := os.ReadDir(filepath.Dir(dotfile))
 	require.NoError(t, err)
 	assert.Len(t, files, 1)
@@ -357,4 +355,18 @@ func TestAHookStartsNothingOnceGitikaIsGone(t *testing.T) {
 
 	require.NoError(t, os.Remove(c.home("Ubuntu")+"/bin/gitika.exe"))
 	require.NoError(t, exec.CommandContext(t.Context(), "sh", "-c", hook).Run())
+}
+
+func TestAWriteThatIsCutShortKeepsTheSettings(t *testing.T) {
+	c := newComputer(t)
+	c.add("Debian", "claude")
+	file := c.write("Debian", ".claude/settings.json", `{"model":"opus"}`)
+	c.script("Debian", "cat", `[ $# -eq 0 ] && exec head -c 9; exec /bin/cat "$@"`)
+
+	require.Error(t, c.claudeCode().Connect(t.Context()))
+
+	assert.JSONEq(t, `{"model":"opus"}`, read(t, file))
+	files, err := os.ReadDir(filepath.Dir(file))
+	require.NoError(t, err)
+	assert.Len(t, files, 1)
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/pantafive/gitika/agentdelivery"
 	"github.com/pantafive/gitika/agentfeedback"
+	"github.com/pantafive/gitika/agenthooks"
 	"github.com/pantafive/gitika/attention"
 	"github.com/pantafive/gitika/claudecode"
 	"github.com/pantafive/gitika/codex"
@@ -126,22 +127,13 @@ type Dependencies struct {
 	AgentSessionsDirectory string
 	Watcher                func(account forge.Account, token string) watch.Watcher
 	HourlyLimit            int
-	ClaudeCode             AgentSetup[claudecode.Status]
-	Codex                  AgentSetup[codex.Status]
+	ClaudeCode             agenthooks.Setup[claudecode.Status]
+	Codex                  agenthooks.Setup[codex.Status]
 	// CodexQueue starts a turn of an idle Codex session with a message. host is as in agentwire.Request.
 	CodexQueue func(ctx context.Context, host, thread, message string) error
 	// WakeChat sends a message to a chat, for which its host starts a stopped one. It fails with
 	// agentdelivery.ErrChatClosed when the chat is not open any more.
 	WakeChat func(ctx context.Context, chat, message string) error
-}
-
-// AgentSetup connects Gitika to one coding agent, wherever a person runs it.
-type AgentSetup[Status any] interface {
-	Connect(ctx context.Context) error
-	Disconnect(ctx context.Context) error
-	Status(ctx context.Context) Status
-	ServerCommand() string
-	HookSettings() string
 }
 
 func WebLinkOpener(open func(url string) error) func(url string) error {
