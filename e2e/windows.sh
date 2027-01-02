@@ -102,6 +102,11 @@ sleep 10
 window updated
 picture the-new-version
 ls -la "$(dirname "$app")"
+# Without an agent to ask, everything a start has to tell is over before the bell is there.
+taskkill /F /IM gitika.exe
+PATH=/usr/bin:/c/Windows/System32 launch
+picture the-count
+check "the bell shows the count after a restart" powershell -NoProfile -File "$(cygpath -m "$here/count.ps1")"
 
 # An agent starts the program again while it is being removed.
 (sleep 4; sleep 600 | "$app" mcp >/dev/null) &
