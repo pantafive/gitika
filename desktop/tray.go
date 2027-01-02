@@ -127,6 +127,10 @@ func NewTray(app *application.App, icons TrayIcons, service *Service) *Tray {
 		}
 		tray.render()
 	})
+	if runtime.GOOS == "windows" {
+		// Here the tray starts only once the popover has its web view, and the page loads after that.
+		popover.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) { tray.render() })
+	}
 	return tray
 }
 
