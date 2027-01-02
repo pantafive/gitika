@@ -27,6 +27,8 @@ type Agent[Status interface {
 	name     string
 	system   *System
 	notFound error
+	// connected is the status of an agent that is known to be connected and not asked.
+	connected Status
 	// of is the agent's own part of a place.
 	of func(*place) *installed
 	in func(*place) agenthooks.Setup[Status]
@@ -35,7 +37,8 @@ type Agent[Status interface {
 func (s *System) ClaudeCode(onWindows *claudecode.Setup) *Agent[claudecode.Status] {
 	return &Agent[claudecode.Status]{
 		Setup: onWindows, name: "claude-code", system: s, notFound: claudecode.ErrNotFound,
-		of: func(p *place) *installed { return &p.claude },
+		connected: claudecode.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true},
+		of:        func(p *place) *installed { return &p.claude },
 		in: func(p *place) agenthooks.Setup[claudecode.Status] {
 			settings := claudecode.NewSettingsFile(p.home)
 			settings.Disk = p
@@ -53,7 +56,8 @@ func (s *System) ClaudeCode(onWindows *claudecode.Setup) *Agent[claudecode.Statu
 func (s *System) Codex(onWindows *codex.Setup) *Agent[codex.Status] {
 	return &Agent[codex.Status]{
 		Setup: onWindows, name: "codex", system: s, notFound: codex.ErrNotFound,
-		of: func(p *place) *installed { return &p.codex },
+		connected: codex.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true},
+		of:        func(p *place) *installed { return &p.codex },
 		in: func(p *place) agenthooks.Setup[codex.Status] {
 			return codex.NewSetup(codex.SetupOptions{
 				CLI: p.codexCLI(), Home: cmp.Or(p.codex.home, path.Join(p.home, ".codex")), Disk: p, Executable: p.program, Server: p.server(), Hook: p.hook, Logger: s.Logger,
@@ -90,6 +94,8 @@ func (a *Agent[Status]) running(ctx context.Context) []*place {
 	return slices.DeleteFunc(a.system.places(ctx, a.system.running(ctx)), func(p *place) bool { return p.program == "" })
 }
 
+// Status asks the agents wherever they run. Where none answers, as in a stopped distribution or behind a silent shell, the
+// last connection counts, so that it can still be removed.
 func (a *Agent[Status]) Status(ctx context.Context) Status {
 	type answer struct {
 		distribution string
@@ -97,10 +103,14 @@ func (a *Agent[Status]) Status(ctx context.Context) Status {
 	}
 	var inside []answer
 	var look sync.WaitGroup
+	registered, connected := a.system.Registered(), a.system.connected(a.name)
 	lookContext, stopLooking := context.WithCancel(ctx)
 	defer stopLooking()
 	look.Go(func() {
 		for _, p := range a.running(lookContext) {
+			if p.isGuess && slices.ContainsFunc(connected, func(c Connection) bool { return c.Distribution == p.distribution }) {
+				continue
+			}
 			status := a.in(p).Status(lookContext)
 			if errors.Is(lookContext.Err(), context.Canceled) {
 				return
@@ -115,6 +125,12 @@ func (a *Agent[Status]) Status(ctx context.Context) Status {
 	look.Wait()
 	for _, answer := range inside {
 		status = status.With(answer.distribution, answer.status)
+	}
+	for _, connection := range connected {
+		name := connection.Distribution
+		if slices.Contains(registered, name) && !slices.ContainsFunc(inside, func(known answer) bool { return known.distribution == name }) {
+			status = status.With(name, a.connected)
+		}
 	}
 	return status
 }

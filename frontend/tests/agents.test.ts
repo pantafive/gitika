@@ -30,6 +30,7 @@ test("a client row shows one status word and at most one action", () => {
       "update",
       "update",
     ],
+    [{ isConnected: false, isPartlyConnected: true }, "update", "update"],
     [{ isConnected: false, isHookInstalled: false }, "notConnected", "connect"],
     [{ isConnected: false, isInstalled: false }, "notInstalled", undefined],
     [{ error: "Codex could not register Gitika." }, "failed", "retry"],

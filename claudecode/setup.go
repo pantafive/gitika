@@ -42,6 +42,8 @@ type Status struct {
 	IsHookInstalled bool `json:"isHookInstalled"`
 	// RegisteredCommand is what gitika runs when it is registered with another executable, such as an old build.
 	RegisteredCommand string `json:"registeredCommand,omitempty"`
+	// IsPartlyConnected means the agent runs in several places and is connected in some of them.
+	IsPartlyConnected bool   `json:"isPartlyConnected,omitempty"`
 	Error             string `json:"error,omitempty"`
 }
 
@@ -57,6 +59,7 @@ func (s Status) With(host string, other Status) Status {
 		IsInstalled:       true,
 		IsConnected:       s.IsConnected && other.IsConnected,
 		IsHookInstalled:   s.IsHookInstalled && other.IsHookInstalled,
+		IsPartlyConnected: s.IsPartlyConnected || s.IsConnected != other.IsConnected,
 		RegisteredCommand: cmp.Or(s.RegisteredCommand, other.RegisteredCommand),
 		Error:             cmp.Or(s.Error, other.Error),
 	}

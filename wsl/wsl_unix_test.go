@@ -250,6 +250,49 @@ func TestClaudeCodeConnectsInEveryDistributionThatRuns(t *testing.T) {
 	assert.NoFileExists(t, c.home("windows")+"/.claude/settings.json")
 }
 
+func TestADistributionThatCameLaterMakesTheConnectionPartial(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude", "codex")
+	require.NoError(t, c.claudeCode().Connect(t.Context()))
+	require.NoError(t, c.codex().Connect(t.Context()))
+
+	c.add("Debian", "claude", "codex")
+
+	assert.Equal(t, claudecode.Status{IsInstalled: true, IsPartlyConnected: true}, c.claudeCode().Status(t.Context()))
+	assert.Equal(t, codex.Status{IsInstalled: true, IsPartlyConnected: true}, c.codex().Status(t.Context()))
+}
+
+func TestAnAgentOfAStoppedDistributionStaysConnected(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "claude", "codex")
+	require.NoError(t, c.claudeCode().Connect(t.Context()))
+	require.NoError(t, c.codex().Connect(t.Context()))
+	c.running = nil
+
+	assert.Equal(t, claudecode.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, c.claudeCode().Status(t.Context()))
+	assert.Equal(t, codex.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, c.codex().Status(t.Context()))
+	assert.Empty(t, c.started)
+
+	require.NoError(t, c.claudeCode().Disconnect(t.Context()))
+	c.running, c.registered = nil, nil
+	assert.Equal(t, claudecode.Status{}, c.claudeCode().Status(t.Context()))
+	assert.Equal(t, codex.Status{}, c.codex().Status(t.Context()))
+}
+
+func TestAConnectedAgentBehindASilentShellStaysConnected(t *testing.T) {
+	c := newComputer(t)
+	c.add("Ubuntu", "late/claude", "codex")
+	c.write("Ubuntu", "set/hooks.json", "{}")
+	c.script("Ubuntu", "shell", `export PATH="$HOME/bin/late:$PATH" CODEX_HOME="$HOME/set"; exec sh -c "$2"`)
+	require.NoError(t, c.claudeCode().Connect(t.Context()))
+	require.NoError(t, c.codex().Connect(t.Context()))
+
+	c.script("Ubuntu", "shell", "exit 1")
+
+	assert.Equal(t, claudecode.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, c.claudeCode().Status(t.Context()))
+	assert.Equal(t, codex.Status{IsInstalled: true, IsConnected: true, IsHookInstalled: true}, c.codex().Status(t.Context()))
+}
+
 func TestSettingsInADistributionAreKept(t *testing.T) {
 	c := newComputer(t)
 	c.add("Ubuntu", "claude")
@@ -330,7 +373,7 @@ func TestALookStartsNoStoppedDistribution(t *testing.T) {
 	agent.Status(t.Context())
 	require.NoError(t, agent.Connect(t.Context()))
 	c.running = nil
-	assert.Equal(t, claudecode.Status{}, agent.Status(t.Context()))
+	agent.Status(t.Context())
 
 	assert.Empty(t, c.started)
 }

@@ -28,6 +28,7 @@ interface Setup {
   isConnected: boolean;
   needsHookReview?: boolean;
   registeredCommand?: string;
+  isPartlyConnected?: boolean;
   error?: string;
 }
 
@@ -43,7 +44,7 @@ export function integrationOf(state: State, client: Client, isLoaded: boolean): 
   if (setup.isConnected) {
     return { status: setup.needsHookReview ? "needsApproval" : "connected", action: "disconnect" };
   }
-  if (setup.registeredCommand) {
+  if (setup.registeredCommand || setup.isPartlyConnected) {
     return { status: "update", action: "update" };
   }
   if (!setup.isInstalled) {
