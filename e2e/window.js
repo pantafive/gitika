@@ -42,6 +42,16 @@ const steps = {
     await page.waitForTimeout(1000);
     await picture("window-agents");
   },
+  // In WSL the agents look for their settings elsewhere than when they were connected.
+  async moved() {
+    await tab("Events");
+    await tab("Settings");
+    for (const client of ["Claude Code", "Codex"]) {
+      const row = page.locator("li.agent").filter({ hasText: client });
+      await row.getByRole("button", { name: /^(Connect|Update)$/ }).click({ timeout: 40000 });
+      await row.getByText(/^(Connected|Needs approval)$/).waitFor({ timeout: 60000 });
+    }
+  },
   async restarted() {
     await tab("Events");
     await page.getByText("Launch aborts at T-1").first().waitFor();

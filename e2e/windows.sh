@@ -8,6 +8,8 @@ forge=http://127.0.0.1:18081
 mkdir -p "$pictures"
 pictures=$(realpath "$pictures")
 export PYTHONIOENCODING=utf-8 WSL_UTF8=1 MSYS2_ARG_CONV_EXCL='*'
+# WSL complains of a drive it cannot see whenever it starts a program.
+export PATH="$PATH:/q/tools"
 for root in HKCU HKLM; do
   reg add "$root\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments" /v gitika.exe /d --remote-debugging-port=9222 /f
 done
@@ -115,6 +117,18 @@ RESTART="powershell -NoProfile -File $(cygpath -m "$here/restart.ps1")" \
   python "$here/claude.py" 18081 "$(cygpath -m "$pictures")/claude-wsl.jsonl" "${inside[@]}" claude || failed=1
 wait $second || failed=1
 python "$here/codex.py" 18081 "$(cygpath -m "$pictures")/codex-wsl.jsonl" "${inside[@]}" codex || failed=1
+"${inside[@]}" python3 "$source/sync.py" "$forge/octo-org/rocket/pull/12" || failed=1
+
+# The person moves the settings of both agents, with the hooks they have then.
+in_wsl sh -c 'mkdir "$HOME/moved settings" && cp -r .claude "$HOME/moved settings/claude" && cp -r .codex "$HOME/moved settings/codex"
+  for file in claude/settings.json codex/hooks.json; do cp .own-hooks.json "$HOME/moved settings/$file"; done
+  rm -f "$HOME/moved settings/codex/config.toml"
+  echo "export CLAUDE_CONFIG_DIR=\"\$HOME/moved settings/claude\" CODEX_HOME=\"\$HOME/moved settings/codex\"" >>.bashrc'
+"$app"
+window moved
+picture agents-with-moved-settings
+python "$here/claude.py" 18081 "$(cygpath -m "$pictures")/claude-wsl-moved.jsonl" "${inside[@]}" claude || failed=1
+python "$here/codex.py" 18081 "$(cygpath -m "$pictures")/codex-wsl-moved.jsonl" "${inside[@]}" codex || failed=1
 sleep 15
 check "nothing of the ended sessions runs on" gone powershell -NoProfile -Command \
   "Get-CimInstance Win32_Process -Filter \"Name='gitika.exe'\" | Where-Object CommandLine -match ' (mcp|hook)' | ForEach-Object CommandLine"
@@ -147,9 +161,13 @@ check "Claude Code has no server of it" gone "$claude" mcp list
 check "Codex has no hook of it" gone cat ~/.codex/hooks.json
 check "Codex has no server of it" gone cat ~/.codex/config.toml
 check "Claude Code in WSL has no server of it" gone "${inside[@]}" claude mcp list
-check "the agents in WSL have nothing else of it" gone in_wsl cat .claude/settings.json .codex/hooks.json .codex/config.toml
-check "the agents in WSL keep their own hooks" in_wsl grep -q of-the-person .claude/settings.json
-check "Codex in WSL keeps its own hook" in_wsl grep -q of-the-person .codex/hooks.json
+check "Claude Code in WSL has no server of it left where its settings were before" gone "${inside[@]}" env -u CLAUDE_CONFIG_DIR claude mcp list
+for folder in . 'moved settings'; do
+  dot=; [ "$folder" != . ] || dot=.
+  check "the agents in WSL have nothing else of it in $folder" gone in_wsl cat "$folder/${dot}claude/settings.json" "$folder/${dot}codex/hooks.json" "$folder/${dot}codex/config.toml"
+  check "Claude Code in WSL keeps its own hook in $folder" in_wsl grep -q of-the-person "$folder/${dot}claude/settings.json"
+  check "Codex in WSL keeps its own hook in $folder" in_wsl grep -q of-the-person "$folder/${dot}codex/hooks.json"
+done
 check "nothing starts at login" gone reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run'
 check "Windows does not list it" gone reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 check "a person without administrator rights installs and removes it" \
